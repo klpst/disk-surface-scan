@@ -19,6 +19,7 @@ type Handle struct {
 	file      *os.File
 	Path      string
 	Size      int64
+	BlockSize int64 // logical block size from the disk ioctl, or 0 if unknown
 	NoCache   bool
 	CacheNote string
 	IsDevice  bool
@@ -37,7 +38,7 @@ func Open(path string, write bool) (*Handle, error) {
 	if err != nil {
 		return nil, err
 	}
-	size, err := sizeOf(f, fi)
+	geo, err := sizeOf(f, fi)
 	if err != nil {
 		_ = f.Close()
 		return nil, err
@@ -45,7 +46,8 @@ func Open(path string, write bool) (*Handle, error) {
 	return &Handle{
 		file:      f,
 		Path:      path,
-		Size:      size,
+		Size:      geo.Bytes,
+		BlockSize: geo.BlockSize,
 		NoCache:   nocache,
 		CacheNote: note,
 		IsDevice:  fi.Mode()&os.ModeDevice != 0,
@@ -148,13 +150,25 @@ func (h *Handle) snapshot() *os.File {
 	return h.file
 }
 
-func sizeOf(f *os.File, fi os.FileInfo) (int64, error) {
+func sizeOf(f *os.File, fi os.FileInfo) (Geometry, error) {
 	if fi.Mode().IsRegular() {
-		return fi.Size(), nil
+		return pickGeometry(true, fi.Size(), Geometry{}, errNoGeometry, 0, nil)
 	}
+	ioctlGeo, ioctlErr := ioctlGeometry(int(f.Fd()))
+	var seekN int64
+	var seekErr error
+	// Seek is only the fallback. On macOS, SeekEnd on /dev/rdiskN returns 0,
+	// which is not a size, so a successful ioctl must win before we look.
+	if ioctlErr != nil || ioctlGeo.Bytes <= 0 {
+		seekN, seekErr = seekSize(f)
+	}
+	return pickGeometry(false, 0, ioctlGeo, ioctlErr, seekN, seekErr)
+}
+
+func seekSize(f *os.File) (int64, error) {
 	n, err := f.Seek(0, io.SeekEnd)
 	if err != nil {
-		return 0, fmt.Errorf("determine device size: %w", err)
+		return 0, err
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return 0, err

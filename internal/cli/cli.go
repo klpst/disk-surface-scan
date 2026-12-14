@@ -131,18 +131,19 @@ func cmdScan(mode string, args []string, stdio Stdio) error {
 	if err != nil {
 		return &exitError{code: 2, msg: err.Error()}
 	}
-	if mode == scan.ModeErase {
-		if err := diskutil.EraseBlocked(tgt.ID, tgt.Mounts); err != nil {
-			return &exitError{code: 2, msg: err.Error()}
+	if err := gateVolumes(mode, tgt.ID, tgt.Mounts); err != nil {
+		return &exitError{code: 2, msg: err.Error()}
+	}
+	// Read and butterfly stay read-only and are allowed while volumes are
+	// mounted. Only erase re-checks diskutil, because the disk can be
+	// mounted while the confirmation prompt is still waiting.
+	if mode == scan.ModeErase && tgt.Kind == "disk" && !opts.dryRun {
+		mounts, err := diskutil.LiveMounts(tgt.ID)
+		if err != nil {
+			return err
 		}
-		if tgt.Kind == "disk" && !opts.dryRun {
-			mounts, err := diskutil.LiveMounts(tgt.ID)
-			if err != nil {
-				return err
-			}
-			if err := diskutil.EraseBlocked(tgt.ID, mounts); err != nil {
-				return &exitError{code: 2, msg: err.Error()}
-			}
+		if err := gateVolumes(mode, tgt.ID, mounts); err != nil {
+			return &exitError{code: 2, msg: err.Error()}
 		}
 	}
 	if opts.dryRun {
@@ -185,13 +186,20 @@ func cmdScan(mode string, args []string, stdio Stdio) error {
 		return fmt.Errorf("open %s: %w", tgt.OpenPath, err)
 	}
 	defer h.Close()
-	if h.Size != size {
-		if write {
-			return &exitError{code: 1, msg: fmt.Sprintf("size of %s changed from %d to %d bytes after confirmation; nothing further was planned", tgt.OpenPath, size, h.Size)}
-		}
+	newSize, newSector, err := chooseScanGeometry(size, sector, opts.sector, device.Geometry{
+		Bytes:     h.Size,
+		BlockSize: h.BlockSize,
+	})
+	if err != nil {
+		return &exitError{code: 2, msg: err.Error()}
+	}
+	if write && sizeChanged(size, h.Size) {
+		return &exitError{code: 1, msg: fmt.Sprintf("size of %s changed from %d to %d bytes after confirmation; nothing further was planned", tgt.OpenPath, size, h.Size)}
+	}
+	if newSize != size || newSector != sector {
 		plan, err = layout.Build(layout.Request{
-			DeviceBytes: h.Size,
-			SectorSize:  sector,
+			DeviceBytes: newSize,
+			SectorSize:  newSector,
 			BlockBytes:  opts.blockBytes,
 			StartLBA:    opts.startLBA,
 			SizeBytes:   opts.sizeBytes,
@@ -200,7 +208,8 @@ func cmdScan(mode string, args []string, stdio Stdio) error {
 		if err != nil {
 			return &exitError{code: 2, msg: err.Error()}
 		}
-		size = h.Size
+		size = newSize
+		sector = newSector
 	}
 
 	when := time.Now()
