@@ -9,22 +9,25 @@ import (
 
 // Disk is one whole disk reported by diskutil.
 type Disk struct {
-	ID         string
-	Node       string // /dev/diskN, the block device smartctl usually wants
-	RawNode    string // /dev/rdiskN, the character device the scan reads
-	Model      string
-	Size       int64
-	BlockSize  int64
-	Internal   bool
-	SolidState string // "SSD", "HDD", or "" when diskutil did not say
-	Protocol   string
-	Removable  bool
-	Virtual    bool
-	Where      string // internal, external, virtual
-	Mounts     []string
-	Content    string
-	Boot       bool
-	System     bool // internal or on the boot chain
+	ID             string
+	Node           string // /dev/diskN, the block device smartctl usually wants
+	RawNode        string // /dev/rdiskN, the character device the scan reads
+	Model          string
+	Size           int64
+	BlockSize      int64
+	Internal       bool
+	SolidState     string // "SSD", "HDD", or "" when diskutil did not say
+	Protocol       string
+	Removable      bool
+	Virtual        bool
+	Where          string // internal, external, virtual
+	Mounts         []string
+	Content        string
+	Boot           bool
+	System         bool // internal or on the boot chain
+	Container      bool // synthesized APFS container, not the physical media
+	DiskImage      bool
+	PhysicalStores []string // whole disks backing a container, e.g. disk4
 }
 
 // Catalog is a snapshot of whole disks plus which identifiers belong to the
@@ -143,28 +146,120 @@ func diskFromInfo(id string, info *Value) Disk {
 		}
 	}
 	d.BlockSize = info.DictInt("DeviceBlockSize")
-	d.Internal = info.DictBool("Internal")
-	if info.HasKey("SolidState") {
-		if info.DictBool("SolidState") {
-			d.SolidState = "SSD"
-		} else {
-			d.SolidState = "HDD"
-		}
+	// Current macOS (the plist behind `diskutil info` on Apple Silicon) uses
+	// BusProtocol. Older releases used Protocol. The human-readable line is
+	// still "Protocol:", which is why the plist key is easy to miss.
+	d.Protocol = firstNonEmpty(info.DictString("BusProtocol"), info.DictString("Protocol"))
+	if info.HasKey("Internal") {
+		d.Internal = info.DictBool("Internal")
+	} else if strings.EqualFold(info.DictString("DeviceLocation"), "Internal") {
+		d.Internal = true
 	}
-	d.Protocol = info.DictString("Protocol")
+	d.SolidState = mediaKind(info)
 	d.Removable = info.DictBool("Removable") || info.DictBool("Ejectable") || info.DictBool("RemovableMedia")
 	virt := info.DictString("VirtualOrPhysical")
-	d.Virtual = strings.EqualFold(virt, "Virtual") || strings.EqualFold(info.DictString("DiskImage"), "true")
+	d.Virtual = strings.EqualFold(virt, "Virtual") || info.DictBool("DiskImage") || strings.EqualFold(info.DictString("DiskImage"), "true")
+	d.Content = info.DictString("Content")
+	d.PhysicalStores = wholeStores(physicalStoreIDs(info), d.ID)
+	// A synthesized APFS container is a virtual disk whose info names the
+	// physical partition it is built on. The physical disk itself uses
+	// GUID_partition_scheme and is not virtual, so this does not catch it.
+	d.Container = len(d.PhysicalStores) > 0 && (d.Virtual || looksLikeAPFSContainer(d.Content))
+	d.DiskImage = strings.EqualFold(d.Protocol, "Disk Image") || info.DictBool("DiskImage") || strings.EqualFold(info.DictString("DiskImage"), "true")
 	switch {
 	case d.Virtual:
 		d.Where = "virtual"
 	case d.Internal:
 		d.Where = "internal"
+	case strings.EqualFold(info.DictString("DeviceLocation"), "External"):
+		d.Where = "external"
 	default:
 		d.Where = "external"
 	}
-	d.Content = info.DictString("Content")
 	return d
+}
+
+// mediaKind reads SolidState when diskutil set it, and otherwise MediaType or
+// MediumType when that string is actually a disk kind. "Generic" (and its
+// localized forms) is what diskutil prints when it does not know, so it stays
+// blank. USB bridges often omit Solid State entirely; the column stays "-"
+// rather than guessing HDD or SSD.
+func mediaKind(info *Value) string {
+	if info.HasKey("SolidState") {
+		if info.DictBool("SolidState") {
+			return "SSD"
+		}
+		return "HDD"
+	}
+	return mediaFromType(firstNonEmpty(info.DictString("MediaType"), info.DictString("MediumType")))
+}
+
+func mediaFromType(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "ssd", "solid state", "solidstate":
+		return "SSD"
+	case "hdd", "rotational", "rotational media", "hard disk", "hard disk drive":
+		return "HDD"
+	default:
+		return ""
+	}
+}
+
+func looksLikeAPFSContainer(content string) bool {
+	c := strings.ToLower(content)
+	return strings.Contains(c, "apfs") || strings.EqualFold(content, "EF57347C-0000-11AA-AA11-00306543ECAC")
+}
+
+func physicalStoreIDs(info *Value) []string {
+	var out []string
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		for _, existing := range out {
+			if existing == id {
+				return
+			}
+		}
+		out = append(out, id)
+	}
+	if stores := info.DictGet("APFSPhysicalStores"); stores != nil && stores.Kind == "array" {
+		for _, item := range stores.Array {
+			if item == nil {
+				continue
+			}
+			if item.Kind == "string" {
+				add(item.String)
+				continue
+			}
+			add(item.DictString("DeviceIdentifier"))
+			add(item.DictString("APFSPhysicalStore"))
+		}
+	}
+	add(info.DictString("APFSPhysicalStore"))
+	return out
+}
+
+func wholeStores(slices []string, self string) []string {
+	var out []string
+	for _, id := range slices {
+		w := wholeID(id)
+		if w == "" || w == self {
+			continue
+		}
+		dup := false
+		for _, existing := range out {
+			if existing == w {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 func bootIDs(root *Value) map[string]bool {
@@ -264,6 +359,9 @@ func (c *Catalog) Find(id string) (Disk, bool) {
 // RefuseReason explains why a scan must not touch this disk.
 // allowSystem is the --allow-system-disk override.
 func RefuseReason(d Disk, bootKnown bool, allowSystem bool) error {
+	if d.Container {
+		return fmt.Errorf("%s is a synthesized APFS container on %s, not the physical media. A surface test reads the disk underneath. Scan %s", d.ID, storeList(d), scanTarget(d))
+	}
 	if !bootKnown && !allowSystem {
 		return fmt.Errorf("could not identify the boot disk with diskutil info /, so %s was not opened. Pass --allow-system-disk only after you have confirmed it is not the system disk", d.ID)
 	}
@@ -292,4 +390,21 @@ func emptyDash(s string) string {
 		return "unknown model"
 	}
 	return s
+}
+
+func storeList(d Disk) string {
+	if len(d.PhysicalStores) == 0 {
+		return "its physical store"
+	}
+	return strings.Join(d.PhysicalStores, ", ")
+}
+
+func scanTarget(d Disk) string {
+	if len(d.PhysicalStores) == 1 {
+		return d.PhysicalStores[0]
+	}
+	if len(d.PhysicalStores) == 0 {
+		return "the physical disk"
+	}
+	return "one of " + strings.Join(d.PhysicalStores, ", ")
 }

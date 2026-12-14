@@ -46,7 +46,7 @@ func TestBuildCatalogProtectsBootChain(t *testing.T) {
 	if !ok || !d0.System || !d0.Internal || d0.Where != "internal" || d0.SolidState != "SSD" {
 		t.Fatalf("disk0 %+v", d0)
 	}
-	if d0.RawNode != "/dev/rdisk0" || d0.BlockSize != 4096 {
+	if d0.RawNode != "/dev/rdisk0" || d0.BlockSize != 4096 || d0.Protocol != "Apple Fabric" {
 		t.Fatalf("disk0 nodes %+v", d0)
 	}
 	d2, ok := cat.Find("disk2")
@@ -69,8 +69,11 @@ func TestBuildCatalogProtectsBootChain(t *testing.T) {
 	// VirtualOrPhysical is Virtual, but Internal is also true. Where follows
 	// Virtual first so a disk image is visible as virtual, and System still
 	// refuses it because it is internal and on the boot chain.
-	if d3.Where != "virtual" || !d3.Virtual {
+	if d3.Where != "virtual" || !d3.Virtual || !d3.Container {
 		t.Fatalf("disk3 where %+v", d3)
+	}
+	if len(d3.PhysicalStores) != 1 || d3.PhysicalStores[0] != "disk0" {
+		t.Fatalf("disk3 stores %+v", d3.PhysicalStores)
 	}
 }
 
@@ -83,6 +86,11 @@ func TestRefuseAndErase(t *testing.T) {
 	}
 	if err := RefuseReason(d0, true, true); err != nil {
 		t.Fatal(err)
+	}
+	d3, _ := cat.Find("disk3")
+	err := RefuseReason(d3, true, true)
+	if err == nil || !strings.Contains(err.Error(), "disk0") || !strings.Contains(err.Error(), "APFS container") {
+		t.Fatalf("container should be refused even with --allow-system-disk: %v", err)
 	}
 	if err := RefuseReason(d2, true, false); err != nil {
 		t.Fatal(err)
@@ -149,9 +157,70 @@ func TestListFormat(t *testing.T) {
 	var b strings.Builder
 	WriteList(&b, testCatalog(t))
 	out := b.String()
-	for _, needle := range []string{"disk2", "HGST HTS725050A7E630", "external", "/dev/rdisk2", "OLDHDD", "disk0", "system/boot"} {
+	for _, needle := range []string{"disk2", "HGST HTS725050A7E630", "external", "USB", "Apple Fabric", "/dev/rdisk2", "OLDHDD", "disk0", "system/boot", "APFS container on disk0; scan disk0"} {
 		if !strings.Contains(out, needle) {
 			t.Fatalf("list output missing %q:\n%s", needle, out)
+		}
+	}
+}
+
+func TestUSBContainerAndMediaKeys(t *testing.T) {
+	list := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>WholeDisks</key>
+<array>
+<string>disk4</string><string>disk5</string><string>disk6</string><string>disk7</string><string>disk8</string>
+</array>
+</dict></plist>`)
+	infos := map[string][]byte{
+		"disk4": load(t, "info_disk4.plist"),
+		"disk5": load(t, "info_disk5.plist"),
+		"disk6": load(t, "info_sata_hdd.plist"),
+		"disk7": load(t, "info_legacy_protocol.plist"),
+		"disk8": load(t, "info_diskimage.plist"),
+	}
+	cat, err := BuildCatalog(list, infos, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d4, ok := cat.Find("disk4")
+	if !ok || d4.Protocol != "USB" || d4.Where != "external" || d4.SolidState != "" || d4.Container {
+		t.Fatalf("physical USB disk %+v", d4)
+	}
+	d5, ok := cat.Find("disk5")
+	if !ok || !d5.Container || d5.Where != "virtual" || d5.Protocol != "USB" {
+		t.Fatalf("container %+v", d5)
+	}
+	if len(d5.PhysicalStores) != 1 || d5.PhysicalStores[0] != "disk4" {
+		t.Fatalf("stores %+v", d5.PhysicalStores)
+	}
+	if err := RefuseReason(d5, true, true); err == nil || !strings.Contains(err.Error(), "Scan disk4") {
+		t.Fatalf("refuse container: %v", err)
+	}
+	if err := RefuseReason(d4, true, false); err != nil {
+		t.Fatal(err)
+	}
+	d6, _ := cat.Find("disk6")
+	if d6.Protocol != "SATA" || d6.SolidState != "HDD" || d6.Where != "external" {
+		t.Fatalf("sata %+v", d6)
+	}
+	d7, _ := cat.Find("disk7")
+	if d7.Protocol != "USB" || d7.SolidState != "HDD" {
+		t.Fatalf("legacy protocol %+v", d7)
+	}
+	d8, _ := cat.Find("disk8")
+	if !d8.DiskImage || d8.Container || d8.Where != "virtual" {
+		t.Fatalf("disk image %+v", d8)
+	}
+	if err := RefuseReason(d8, true, false); err != nil {
+		t.Fatalf("disk image should be scannable: %v", err)
+	}
+	var b strings.Builder
+	WriteList(&b, cat)
+	out := b.String()
+	for _, needle := range []string{"APFS container on disk4; scan disk4", "disk image", "SATA", "HDD"} {
+		if !strings.Contains(out, needle) {
+			t.Fatalf("list missing %q:\n%s", needle, out)
 		}
 	}
 }

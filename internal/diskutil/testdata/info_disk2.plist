@@ -16,8 +16,12 @@
 	<false/>
 	<key>SolidState</key>
 	<false/>
-	<key>Protocol</key>
+	<key>BusProtocol</key>
 	<string>USB</string>
+	<key>DeviceLocation</key>
+	<string>External</string>
+	<key>MediaType</key>
+	<string>Generic</string>
 	<key>Removable</key>
 	<true/>
 	<key>Ejectable</key>

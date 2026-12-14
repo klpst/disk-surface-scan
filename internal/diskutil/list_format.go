@@ -41,6 +41,11 @@ func WriteList(w io.Writer, cat *Catalog) {
 
 func notes(d Disk) string {
 	var parts []string
+	if d.Container {
+		parts = append(parts, fmt.Sprintf("APFS container on %s; scan %s", storeList(d), scanTarget(d)))
+	} else if d.DiskImage {
+		parts = append(parts, "disk image")
+	}
 	if d.System {
 		if d.Boot {
 			parts = append(parts, "system/boot")
