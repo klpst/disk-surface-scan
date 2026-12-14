@@ -1,0 +1,7 @@
+/disk-surface-scan
+/bin/
+/dist/
+*.img
+*.dmg
+*.out
+coverage.out

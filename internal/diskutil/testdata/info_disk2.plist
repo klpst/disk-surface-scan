@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>DeviceIdentifier</key>
+	<string>disk2</string>
+	<key>DeviceNode</key>
+	<string>/dev/disk2</string>
+	<key>MediaName</key>
+	<string>HGST HTS725050A7E630</string>
+	<key>Size</key>
+	<integer>500107862016</integer>
+	<key>DeviceBlockSize</key>
+	<integer>512</integer>
+	<key>Internal</key>
+	<false/>
+	<key>SolidState</key>
+	<false/>
+	<key>Protocol</key>
+	<string>USB</string>
+	<key>Removable</key>
+	<true/>
+	<key>Ejectable</key>
+	<true/>
+	<key>WholeDisk</key>
+	<true/>
+	<key>Content</key>
+	<string>FDisk_partition_scheme</string>
+	<key>VirtualOrPhysical</key>
+	<string>Physical</string>
+</dict>
+</plist>
