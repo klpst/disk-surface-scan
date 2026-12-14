@@ -1,6 +1,7 @@
-// Package smart optionally runs smartctl. It is not required: macOS usually
-// cannot read SMART attributes through a USB enclosure, and the scan must
-// still finish when the tool is absent.
+// Package smart optionally runs smartctl. It is not required. On macOS, SMART
+// over USB is usually blocked by the USB bridge, whether the drive is a
+// retail external disk or sits in a separate enclosure. The scan still finishes
+// when smartctl is missing or the bridge refuses the command.
 package smart
 
 import (
@@ -12,12 +13,21 @@ import (
 	"time"
 )
 
-// Section is the text included in the report.
+// Section is the text included in the report. Summary is one line for the
+// terminal, after the scan.
 type Section struct {
 	Available bool
 	Title     string
 	Text      string
+	Summary   string
 }
+
+// usbSMART explains why a USB-attached disk often has no SMART data on macOS.
+// The bridge is the limit for both a retail external drive and a drive in a
+// separate enclosure.
+const usbSMART = "On macOS, SMART over USB is usually unavailable without a third-party driver. " +
+	"That applies to external USB drives and to drives in a separate enclosure: the USB bridge is what blocks it. " +
+	"To read SMART anyway, use another operating system, for example CrystalDiskInfo on Windows or `smartctl -d sat` on Linux."
 
 const attemptTimeout = 20 * time.Second
 
@@ -34,10 +44,11 @@ func Collect(nodes ...string) Section {
 	path, err := lookPath("smartctl")
 	if err != nil {
 		return Section{
-			Title: "SMART unavailable",
+			Title:   "SMART unavailable",
+			Summary: "SMART: smartctl is not installed (optional).",
 			Text: "smartctl is not installed, so SMART data was not read.\n" +
-				"On macOS a USB enclosure usually cannot pass SMART even when smartctl is installed.\n" +
-				"Install smartmontools if you want to try (brew install smartmontools). It is optional.",
+				usbSMART + "\n" +
+				"Install smartmontools if you want this machine to try (brew install smartmontools). It is optional.",
 		}
 	}
 	var notes []string
@@ -65,8 +76,10 @@ func Collect(nodes ...string) Section {
 			text := string(out)
 			if useful(text) {
 				title := "SMART data from smartctl"
+				summary := "SMART: smartctl read the disk (" + cmd + ")."
 				if failing(text) {
 					title = "SMART data from smartctl (the drive reports a problem)"
+					summary = "SMART: the drive reports a problem (" + cmd + ")."
 				}
 				var b strings.Builder
 				b.WriteString("$ ")
@@ -76,7 +89,7 @@ func Collect(nodes ...string) Section {
 				if !strings.HasSuffix(text, "\n") {
 					b.WriteByte('\n')
 				}
-				return Section{Available: true, Title: title, Text: b.String()}
+				return Section{Available: true, Title: title, Summary: summary, Text: b.String()}
 			}
 			if text != "" {
 				notes = append(notes, cmd+" (exit "+fmt.Sprint(code)+")\n"+trim(text, 1200))
@@ -86,17 +99,26 @@ func Collect(nodes ...string) Section {
 		}
 	}
 	var b strings.Builder
-	b.WriteString("SMART is unavailable for this device. That is the usual result for a USB enclosure on macOS.\n")
+	b.WriteString("SMART is unavailable for this device.\n")
+	b.WriteString(usbSMART)
+	b.WriteString("\n")
 	if len(notes) > 0 {
-		b.WriteString("\n")
+		b.WriteString("\nsmartctl was tried. The failure was:\n\n")
 		b.WriteString(strings.Join(notes, "\n\n"))
+		b.WriteString("\n")
+	} else {
+		b.WriteString("\nsmartctl was installed but returned no SMART data.\n")
 	}
-	return Section{Title: "SMART unavailable", Text: b.String()}
+	return Section{
+		Title:   "SMART unavailable",
+		Summary: "SMART: unavailable (smartctl -a, then smartctl -a -d sat, did not return SMART data).",
+		Text:    b.String(),
+	}
 }
 
 // Skip is the section used for regular files and for scans that did not ask.
-func Skip(reason string) Section {
-	return Section{Title: "SMART", Text: reason}
+func Skip(text, summary string) Section {
+	return Section{Title: "SMART", Text: text, Summary: summary}
 }
 
 func useful(out string) bool {

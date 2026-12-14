@@ -28,7 +28,7 @@ import (
 
 // Version is stamped by the Homebrew formula via -X. The default matches the
 // release this tree is written for.
-var Version = "0.1.0"
+var Version = "0.1.1"
 
 // Stdio is the process standard streams. Tests pass buffers.
 type Stdio struct {
@@ -213,10 +213,11 @@ func cmdScan(mode string, args []string, stdio Stdio) error {
 	}
 
 	when := time.Now()
-	htmlPath, csvPath, err := outputPaths(opts.output, tgt.ID, mode, when)
+	htmlPath, csvPath, createdDirs, err := outputPaths(opts.output, tgt.ID, mode, when)
 	if err != nil {
 		return err
 	}
+	defer releaseToInvoker(append(createdDirs, htmlPath, csvPath)...)
 	csvFile, err := os.Create(csvPath)
 	if err != nil {
 		return err
@@ -247,7 +248,13 @@ func cmdScan(mode string, args []string, stdio Stdio) error {
 		}
 	}()
 
-	pr := &progress.Printer{Out: stdio.Err, TTY: isTerm(stdio.Err), Quiet: opts.quiet}
+	pr := &progress.Printer{
+		Out:   stdio.Err,
+		TTY:   liveRedraw(stdio.Out, stdio.Err),
+		Quiet: opts.quiet,
+		Fd:    writerFd(stdio.Err),
+		UseFd: true,
+	}
 	var pause scan.Pauser
 	if !opts.quiet && isTerm(stdio.In) && isTerm(stdio.Err) {
 		p := progress.NewPause()
@@ -301,14 +308,14 @@ func cmdScan(mode string, args []string, stdio Stdio) error {
 		reason = scanErr.Error()
 	}
 
-	smartSection := smart.Skip("SMART was not requested.")
+	smartSection := smart.Skip("SMART was not requested.", "SMART: not requested.")
 	switch {
 	case !opts.smart:
-		smartSection = smart.Skip("SMART was turned off with --smart=false.")
+		smartSection = smart.Skip("SMART was turned off with --smart=false.", "SMART: turned off.")
 	case tgt.Kind == "file":
-		smartSection = smart.Skip("SMART does not apply to a regular file. On a real disk, macOS usually cannot read SMART through a USB enclosure.")
+		smartSection = smart.Skip("SMART does not apply to a regular file. On a real disk, macOS usually cannot read SMART over USB without a third-party driver.", "SMART: does not apply to a regular file.")
 	case partial && errors.Is(scanErr, scan.ErrInterrupted):
-		smartSection = smart.Skip("SMART was not collected because the scan was interrupted.")
+		smartSection = smart.Skip("SMART was not collected because the scan was interrupted.", "SMART: not collected.")
 	default:
 		smartSection = smart.Collect(tgt.Node, tgt.RawNode)
 	}
@@ -357,7 +364,7 @@ func cmdScan(mode string, args []string, stdio Stdio) error {
 	if err := report.WriteFile(htmlPath, in); err != nil {
 		return err
 	}
-	writeSummary(stdio.Out, data, finished.Sub(started), htmlPath, csvPath, partial)
+	writeSummary(stdio.Out, data, finished.Sub(started), htmlPath, csvPath, partial, smartSection.Summary)
 	if errors.Is(scanErr, scan.ErrInterrupted) {
 		return &exitError{code: 130, msg: "interrupted; partial report written to " + htmlPath}
 	}
@@ -424,24 +431,69 @@ func confirmErase(flag, expect string, stdio Stdio) error {
 	return nil
 }
 
-func outputPaths(output, name, mode string, when time.Time) (string, string, error) {
+func outputPaths(output, name, mode string, when time.Time) (string, string, []string, error) {
 	if strings.TrimSpace(output) == "" {
 		output = "."
 	}
+	var dir string
+	var htmlPath, csvPath string
 	lower := strings.ToLower(output)
 	if strings.HasSuffix(lower, ".html") {
-		htmlPath := output
-		csvPath := strings.TrimSuffix(output, filepath.Ext(output)) + ".csv"
-		if err := os.MkdirAll(filepath.Dir(htmlPath), 0o755); err != nil {
-			return "", "", err
+		htmlPath = output
+		csvPath = strings.TrimSuffix(output, filepath.Ext(output)) + ".csv"
+		dir = filepath.Dir(htmlPath)
+	} else {
+		dir = output
+		base := fmt.Sprintf("%s-%s-%s", safeName(name), mode, when.UTC().Format("20060102T150405Z"))
+		htmlPath = filepath.Join(dir, base+".html")
+		csvPath = filepath.Join(dir, base+".csv")
+	}
+	created := missingDirs(dir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", "", nil, err
+	}
+	htmlPath = absPath(htmlPath)
+	csvPath = absPath(csvPath)
+	for i, d := range created {
+		created[i] = absPath(d)
+	}
+	return htmlPath, csvPath, created, nil
+}
+
+func absPath(p string) string {
+	a, err := filepath.Abs(p)
+	if err != nil || a == "" {
+		return p
+	}
+	return a
+}
+
+// missingDirs lists path and its missing parents, leaf last, so a sudo run
+// can hand the directories it created back to the invoking user.
+func missingDirs(path string) []string {
+	if path == "" || path == "." {
+		return nil
+	}
+	var missing []string
+	cur := path
+	for {
+		if cur == "" || cur == "." || cur == string(filepath.Separator) {
+			break
 		}
-		return htmlPath, csvPath, nil
+		if _, err := os.Stat(cur); err == nil {
+			break
+		}
+		missing = append(missing, cur)
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
 	}
-	if err := os.MkdirAll(output, 0o755); err != nil {
-		return "", "", err
+	for i, j := 0, len(missing)-1; i < j; i, j = i+1, j-1 {
+		missing[i], missing[j] = missing[j], missing[i]
 	}
-	base := fmt.Sprintf("%s-%s-%s", safeName(name), mode, when.UTC().Format("20060102T150405Z"))
-	return filepath.Join(output, base+".html"), filepath.Join(output, base+".csv"), nil
+	return missing
 }
 
 func safeName(s string) string {
@@ -501,7 +553,7 @@ func modeTitle(mode string) string {
 	}
 }
 
-func writeSummary(w io.Writer, data scan.Data, elapsed time.Duration, htmlPath, csvPath string, partial bool) {
+func writeSummary(w io.Writer, data scan.Data, elapsed time.Duration, htmlPath, csvPath string, partial bool, smartLine string) {
 	word := "Finished"
 	if partial {
 		word = "Stopped"
@@ -525,7 +577,26 @@ func writeSummary(w io.Writer, data scan.Data, elapsed time.Duration, htmlPath, 
 	if data.SlowOmitted > 0 {
 		fmt.Fprintf(w, " (%s further ones are only in the CSV)", human.FormatInt(data.SlowOmitted))
 	}
-	fmt.Fprintf(w, ".\nHTML: %s\nCSV:  %s\n", htmlPath, csvPath)
+	fmt.Fprintf(w, ".\n")
+	if smartLine != "" {
+		fmt.Fprintln(w, smartLine)
+	}
+	fmt.Fprintf(w, "HTML: %s\nCSV:  %s\n", htmlPath, csvPath)
+}
+
+// liveRedraw is the in-place status. It stays off unless both the summary
+// stream and the progress stream are terminals, so a redirected run never
+// writes cursor controls.
+func liveRedraw(out, err io.Writer) bool {
+	return isTerm(out) && isTerm(err)
+}
+
+func writerFd(w io.Writer) int {
+	f, ok := w.(*os.File)
+	if !ok {
+		return -1
+	}
+	return int(f.Fd())
 }
 
 func isTerm(r interface{}) bool {
