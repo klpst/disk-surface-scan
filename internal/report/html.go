@@ -92,7 +92,7 @@ func Render(w io.Writer, in Input) error {
 		in.Generated = time.Now()
 	}
 	if in.Version == "" {
-		in.Version = "0.1.0"
+		in.Version = "0.1.1"
 	}
 	if in.SmartTitle == "" {
 		in.SmartTitle = "SMART"

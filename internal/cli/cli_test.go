@@ -36,7 +36,7 @@ func TestHelpAndVersion(t *testing.T) {
 	if code := Run([]string{"version"}, stdio); code != 0 {
 		t.Fatal(err.String())
 	}
-	if !strings.Contains(out.String(), "0.1.0") {
+	if !strings.Contains(out.String(), "0.1.1") {
 		t.Fatalf("version %s", out.String())
 	}
 	stdio, _, err = testIO("")

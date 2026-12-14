@@ -15,8 +15,17 @@ func TestMissingSmartctl(t *testing.T) {
 	if s.Available {
 		t.Fatal("available")
 	}
-	if !strings.Contains(s.Text, "not installed") || !strings.Contains(s.Text, "USB") {
+	if !strings.Contains(s.Text, "not installed") || !strings.Contains(s.Text, "USB bridge") {
 		t.Fatalf("%s", s.Text)
+	}
+	if !strings.Contains(s.Text, "CrystalDiskInfo") || !strings.Contains(s.Text, "Linux") {
+		t.Fatalf("missing other-OS hint: %s", s.Text)
+	}
+	if strings.Contains(s.Text, "USB enclosure usually") {
+		t.Fatalf("wording still assumes a separate enclosure: %s", s.Text)
+	}
+	if s.Summary == "" {
+		t.Fatal("missing terminal summary")
 	}
 }
 
@@ -39,8 +48,8 @@ func TestUsesFirstUsefulAttempt(t *testing.T) {
 	if !s.Available {
 		t.Fatalf("%s", s.Text)
 	}
-	if !strings.Contains(s.Text, "PASSED") {
-		t.Fatal(s.Text)
+	if !strings.Contains(s.Text, "PASSED") || !strings.Contains(s.Summary, "smartctl") {
+		t.Fatal(s.Text, s.Summary)
 	}
 	if len(calls) != 2 {
 		t.Fatalf("calls %d, want the default attempt then -d sat", len(calls))
@@ -63,5 +72,11 @@ func TestNoUsefulOutput(t *testing.T) {
 	s := Collect("/dev/disk2")
 	if s.Available || !strings.Contains(s.Text, "unavailable") || !strings.Contains(s.Text, "Unknown USB bridge") {
 		t.Fatalf("%s", s.Text)
+	}
+	if !strings.Contains(s.Text, "smartctl -a /dev/disk2") || !strings.Contains(s.Text, "-d sat") {
+		t.Fatalf("missing the exact attempts:\n%s", s.Text)
+	}
+	if s.Summary == "" {
+		t.Fatal("missing terminal summary")
 	}
 }

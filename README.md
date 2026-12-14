@@ -169,12 +169,12 @@ The HTML file is self-contained: inline CSS and SVG, no scripts, no network. It 
 
 ## SMART
 
-macOS cannot read SMART through most USB enclosures. If `smartctl` (from `brew install smartmontools`) is on `PATH` and returns SMART data for the disk, the report includes that text. The command is tried as `smartctl -a` and, if that does not identify the drive, `smartctl -a -d sat`. If `smartctl` is missing, times out, or the bridge answers with something useless, the report says SMART is unavailable and includes the message. The scan does not depend on it. `--smart=false` skips the attempt. Files never claim to have SMART data.
+On macOS, SMART over USB is usually unavailable without a third-party driver. That is true for a retail external USB drive and for a drive in a separate enclosure: the USB bridge is what blocks it. If `smartctl` (from `brew install smartmontools`) is on `PATH`, the scan tries `smartctl -a` and then `smartctl -a -d sat`, and the report includes the data or the exact failure. If `smartctl` is missing, the report says so. Either way the scan continues. A short SMART line is also printed after the scan. To read SMART when the bridge will not pass it, use another operating system, for example CrystalDiskInfo on Windows or `smartctl -d sat` on Linux. `--smart=false` skips the attempt. Files never claim to have SMART data.
 
 ## Limits
 
 - There is no ATA VERIFY mode. The read test is a timed read of the raw device. The optional erase verify is a read-back of the pattern this tool wrote, not an ATA VERIFY command.
-- SMART over USB on macOS usually does not work. See above.
+- SMART over USB on macOS usually does not work, for external USB drives and enclosures alike. See above.
 - The tool does not send ATA secure erase, TRIM, or any vendor diagnostic command.
 - A 4K-native disk needs the right `--sector-size` (diskutil's logical block size is used when you do not pass one).
 - File and disk-image timings are not a surface test. The report says when caching could not be disabled.
