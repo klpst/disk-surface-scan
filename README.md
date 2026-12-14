@@ -203,7 +203,7 @@ GitHub Actions runs those tests and cross-compiles `darwin/arm64` and `darwin/am
 
 ## Later releases
 
-v0.1.0 is the stable formula. For a later tag, download the GitHub archive of that tag (not a local `git archive`; the bytes differ), put its `sha256` next to the new `url` in `Formula/disk-surface-scan.rb`, and keep the `head` line.
+v0.1.1 is the stable formula. For a later tag, download the GitHub archive of that tag (not a local `git archive`; the bytes differ), put its `sha256` next to the new `url` in `Formula/disk-surface-scan.rb`, and keep the `head` line.
 
 ## License
 
