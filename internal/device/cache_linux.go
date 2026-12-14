@@ -8,6 +8,15 @@ import (
 	"syscall"
 )
 
+// DisableCache is a no-op for the page cache on Linux files. Callers still
+// fsync. O_DIRECT is not forced here because it rejects unaligned writes.
+func DisableCache(f *os.File) (bool, string) {
+	if f == nil {
+		return false, "no file"
+	}
+	return false, "periodic fsync; the page cache may still absorb writes"
+}
+
 func openFile(path string, write bool, fi os.FileInfo) (*os.File, bool, string, error) {
 	flag := os.O_RDONLY
 	if write {

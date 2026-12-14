@@ -1,9 +1,11 @@
 package scan
 
 import (
+	"math/rand"
 	"time"
 
 	"github.com/klpst/disk-surface-scan/internal/buckets"
+	"github.com/klpst/disk-surface-scan/internal/stats"
 )
 
 type bin struct {
@@ -45,6 +47,15 @@ type aggregator struct {
 	vOK        uint64
 	vMis       uint64
 	vErr       uint64
+	labels     []string
+	keepEmpty  bool
+	lats       []time.Duration
+	scatter    []ScatterPoint
+	seen       int
+	rng        *rand.Rand
+	wall       time.Duration
+	queueDepth int
+	sampleSeed int64
 }
 
 func newAggregator(blockCount, sectorSize int, slow time.Duration) *aggregator {
@@ -84,6 +95,7 @@ func newAggregator(blockCount, sectorSize int, slow time.Duration) *aggregator {
 		cells:      make([]cell, cellsN),
 		mapCols:    cols,
 		mapRows:    rows,
+		rng:        rand.New(rand.NewSource(1)),
 	}
 	for i := range a.bins {
 		a.bins[i].worst = buckets.Under5
@@ -104,6 +116,7 @@ func (a *aggregator) add(res Result, primary bool) {
 			b.time += res.Latency
 			a.okBytes += int64(res.Length)
 			a.okTime += res.Latency
+			a.observe(res)
 			if !a.have || res.Latency < a.min {
 				a.min = res.Latency
 			}
@@ -199,6 +212,25 @@ func (a *aggregator) index(spatial, n int) int {
 	return i
 }
 
+func (a *aggregator) observe(res Result) {
+	const maxLats = 2_000_000
+	const maxScatter = 3000
+	a.seen++
+	if len(a.lats) < maxLats {
+		a.lats = append(a.lats, res.Latency)
+	} else if a.rng.Intn(a.seen) < maxLats {
+		a.lats[a.rng.Intn(maxLats)] = res.Latency
+	}
+	pt := ScatterPoint{LBA: res.LBA, MS: float64(res.Latency) / float64(time.Millisecond)}
+	if len(a.scatter) < maxScatter {
+		a.scatter = append(a.scatter, pt)
+		return
+	}
+	if a.rng.Intn(a.seen) < maxScatter {
+		a.scatter[a.rng.Intn(maxScatter)] = pt
+	}
+}
+
 func (a *aggregator) finish() Data {
 	d := Data{
 		Primary:        a.primary,
@@ -215,6 +247,20 @@ func (a *aggregator) finish() Data {
 		VerifyOK:       a.vOK,
 		VerifyMismatch: a.vMis,
 		VerifyIOErrors: a.vErr,
+		Wall:           a.wall,
+		Scatter:        a.scatter,
+		QueueDepth:     a.queueDepth,
+		SampleSeed:     a.sampleSeed,
+		Latencies:      a.lats,
+		LatExact:       a.seen > 0 && len(a.lats) == a.seen,
+	}
+	if len(a.lats) > 0 {
+		p := stats.PercentilesOf(a.lats)
+		d.Pct = []time.Duration{p.P50, p.P90, p.P99, p.P999, p.Max}
+	}
+	if a.wall > 0 {
+		d.IOPS = float64(a.primary.Total()) / a.wall.Seconds()
+		d.WallMBs = float64(a.okBytes) / a.wall.Seconds() / 1e6
 	}
 	for _, b := range a.bins {
 		if b.blocks == 0 {
@@ -227,7 +273,7 @@ func (a *aggregator) finish() Data {
 		d.Points = append(d.Points, p)
 	}
 	for _, c := range a.cells {
-		if c.blocks == 0 {
+		if c.blocks == 0 && !a.keepEmpty {
 			continue
 		}
 		d.Cells = append(d.Cells, Cell{
@@ -235,6 +281,7 @@ func (a *aggregator) finish() Data {
 			StartLBA: c.startLBA,
 			EndLBA:   c.endLBA,
 			Blocks:   c.blocks,
+			Sampled:  c.blocks > 0,
 		})
 	}
 	return d

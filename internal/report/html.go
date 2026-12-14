@@ -57,6 +57,16 @@ type Input struct {
 	Elapsed       time.Duration
 	BlockBytes    int
 	BlockCount    int
+	MediaKind     string
+	MediaLine     string
+	P50           time.Duration
+	P90           time.Duration
+	P99           time.Duration
+	P999          time.Duration
+	HasPct        bool
+	IOPS          float64
+	WallMBs       float64
+	Scatter       []scan.ScatterPoint
 }
 
 type view struct {
@@ -68,6 +78,8 @@ type view struct {
 	Map        template.HTML
 	HasGraph   bool
 	HasMap     bool
+	HasScatter bool
+	Scatter    template.HTML
 	Generated  string
 	Elapsed    string
 	Avg        string
@@ -92,15 +104,15 @@ func Render(w io.Writer, in Input) error {
 		in.Generated = time.Now()
 	}
 	if in.Version == "" {
-		in.Version = "0.1.1"
+		in.Version = "0.2.0"
 	}
 	if in.SmartTitle == "" {
 		in.SmartTitle = "SMART"
 	}
 	v := view{
 		Input:     in,
-		Notes:     Interpret(in.Counts, in.BlockBytes, in.Points),
-		Buckets:   bucketRows(in.Counts),
+		Notes:     Interpret(in.Counts, in.BlockBytes, in.Points, in.MediaKind),
+		Buckets:   bucketRows(in.Counts, in.MediaKind),
 		Generated: in.Generated.Format(time.RFC3339),
 		Elapsed:   in.Elapsed.Round(time.Millisecond).String(),
 		Avg:       fmt.Sprintf("%.1f", in.AvgMBs),
@@ -110,7 +122,7 @@ func Render(w io.Writer, in Input) error {
 		OKText:    human.FormatBytes(in.OKBytes),
 	}
 	if in.DidVerify {
-		v.VerifyRows = bucketRows(in.Verify)
+		v.VerifyRows = bucketRows(in.Verify, in.MediaKind)
 	}
 	if svg := speedSVG(in.Points); svg != "" {
 		v.Graph = template.HTML(svg)
@@ -119,6 +131,10 @@ func Render(w io.Writer, in Input) error {
 	if svg := mapSVG(in.Cells, in.MapCols, in.MapRows); svg != "" {
 		v.Map = template.HTML(svg)
 		v.HasMap = true
+	}
+	if svg := scatterSVG(in.Scatter); svg != "" {
+		v.Scatter = template.HTML(svg)
+		v.HasScatter = true
 	}
 	return page.Execute(w, v)
 }
@@ -133,7 +149,11 @@ func WriteFile(path string, in Input) error {
 	return os.WriteFile(path, buf.Bytes(), 0o644)
 }
 
-func bucketRows(c buckets.Counts) []bucketRow {
+func bucketRows(c buckets.Counts, kind string) []bucketRow {
+	scale := buckets.HDD()
+	if kind == "ssd" {
+		scale = buckets.SSD()
+	}
 	total := c.Total()
 	out := make([]bucketRow, 0, buckets.Count)
 	for _, id := range buckets.All() {
@@ -147,8 +167,8 @@ func bucketRows(c buckets.Counts) []bucketRow {
 			width = 0.8
 		}
 		out = append(out, bucketRow{
-			Label:   id.Label(),
-			Range:   id.Range(),
+			Label:   scale.Label(id),
+			Range:   scale.Range(id),
 			Count:   n,
 			Percent: fmt.Sprintf("%.2f%%", pct),
 			Color:   id.Color(),
@@ -163,8 +183,9 @@ var page = template.Must(template.New("report").Funcs(template.FuncMap{
 	"ms": func(d time.Duration) string {
 		return fmt.Sprintf("%.3f", float64(d)/float64(time.Millisecond))
 	},
-	"mbs": func(v float64) string { return fmt.Sprintf("%.3f", v) },
-	"lba": func(v uint64) string { return human.FormatInt(v) },
+	"printf": fmt.Sprintf,
+	"mbs":    func(v float64) string { return fmt.Sprintf("%.3f", v) },
+	"lba":    func(v uint64) string { return human.FormatInt(v) },
 }).Parse(pageHTML))
 
 const pageHTML = `<!DOCTYPE html>
@@ -217,7 +238,11 @@ const pageHTML = `<!DOCTYPE html>
     <div class="card"><span class="muted">Average</span><b>{{.Avg}} MB/s</b></div>
     <div class="card"><span class="muted">Elapsed</span><b>{{.Elapsed}}</b></div>
     <div class="card"><span class="muted">Latency</span><b>{{.MinMS}}–{{.MaxMS}} ms</b></div>
+    {{if .HasPct}}<div class="card"><span class="muted">p50 / p99 / max</span><b>{{ms .P50}} / {{ms .P99}} / {{ms .P999}} ms</b></div>{{end}}
+    {{if .IOPS}}<div class="card"><span class="muted">IOPS</span><b>{{printf "%.0f" .IOPS}}</b></div>{{end}}
   </div>
+  {{if .MediaLine}}<p>{{.MediaLine}}</p>{{end}}
+  {{if .HasPct}}<p class="muted">Percentiles of successful transfers: p50 {{ms .P50}} ms, p90 {{ms .P90}} ms, p99 {{ms .P99}} ms, p99.9 {{ms .P999}} ms, max {{.MaxMS}} ms.</p>{{end}}
 
   <h2>Disk and parameters</h2>
   <table class="meta">
@@ -255,6 +280,11 @@ const pageHTML = `<!DOCTYPE html>
   <h2>Speed across the surface</h2>
   <p class="muted">Megabytes per second (1 MB = 1,000,000 bytes) against position. Each point is the successful transfers in that slice of the disk. Average speed is total successful bytes divided by their service time, not a mean of the points.</p>
   {{if .HasGraph}}<figure>{{.Graph}}</figure>{{else}}<p>No speed samples.</p>{{end}}
+  {{if .HasScatter}}
+  <h2>Latency against position</h2>
+  <p class="muted">Each dot is one sampled block. Random reads plot the blocks that were actually read, sorted only by where they sit on the disk.</p>
+  <figure>{{.Scatter}}</figure>
+  {{end}}
 
   <h2>Block map</h2>
   <p class="muted">Left to right, then top to bottom, from the first LBA in the test to the last. A cell shows the worst block in that stretch. Hover a cell for its range.</p>

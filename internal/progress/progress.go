@@ -28,13 +28,17 @@ func Format(s scan.Snapshot) (string, string) {
 	line1 := fmt.Sprintf("%-7s [%s] %5.1f%%  LBA %-12s  cur %7.1f MB/s  avg %7.1f MB/s  ETA %s",
 		phase, bar(pct), pct, human.FormatInt(s.LBA), s.Current, s.Average, human.FormatETA(s.ETA))
 	c := s.Counts
-	line2 := fmt.Sprintf("buckets  <5:%s  <20:%s  <50:%s  <150:%s  <500:%s  >500:%s  err:%s",
-		human.FormatInt(c[buckets.Under5]),
-		human.FormatInt(c[buckets.Under20]),
-		human.FormatInt(c[buckets.Under50]),
-		human.FormatInt(c[buckets.Under150]),
-		human.FormatInt(c[buckets.Under500]),
-		human.FormatInt(c[buckets.Over500]),
+	labels := s.Labels
+	if len(labels) != 6 {
+		labels = []string{"<5", "<20", "<50", "<150", "<500", ">500"}
+	}
+	line2 := fmt.Sprintf("buckets  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  %s:%s  err:%s",
+		labels[0], human.FormatInt(c[0]),
+		labels[1], human.FormatInt(c[1]),
+		labels[2], human.FormatInt(c[2]),
+		labels[3], human.FormatInt(c[3]),
+		labels[4], human.FormatInt(c[4]),
+		labels[5], human.FormatInt(c[5]),
 		human.FormatInt(c[buckets.Error]),
 	)
 	if s.Paused {

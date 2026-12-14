@@ -24,6 +24,8 @@ const (
 	ModeButterfly = "butterfly"
 	// ModeErase writes a pattern that includes the LBA, then optionally reads it back.
 	ModeErase = "erase"
+	// ModeRandom reads a sample of blocks in random order.
+	ModeRandom = "random"
 
 	PhaseRead      = "read"
 	PhaseWrite     = "write"
@@ -71,6 +73,10 @@ type Config struct {
 	Retries    int
 	Timeout    time.Duration
 	Verify     bool
+	Scale      buckets.Scale
+	Samples    int
+	Seed       int64
+	QueueDepth int
 	OnEvent    func(string)
 	OnProgress func(Snapshot)
 }
@@ -104,6 +110,7 @@ type Snapshot struct {
 	ETA     float64
 	Counts  buckets.Counts
 	Paused  bool
+	Labels  []string
 }
 
 // Point is one sample of the speed-over-position graph.
@@ -114,11 +121,19 @@ type Point struct {
 }
 
 // Cell is one rectangle of the block map. Worst is the slowest block in it.
+// Sampled is false for a cell a random run did not touch.
 type Cell struct {
 	Worst    buckets.ID
 	StartLBA uint64
 	EndLBA   uint64
 	Blocks   int
+	Sampled  bool
+}
+
+// ScatterPoint is one latency sample plotted against position.
+type ScatterPoint struct {
+	LBA uint64
+	MS  float64
 }
 
 // Data is everything the report needs after a scan. Per-block rows are streamed
@@ -140,6 +155,15 @@ type Data struct {
 	VerifyOK       uint64
 	VerifyMismatch uint64
 	VerifyIOErrors uint64
+	Wall           time.Duration
+	IOPS           float64
+	WallMBs        float64
+	Pct            []time.Duration // p50, p90, p99, p99.9, max; empty if no samples
+	Scatter        []ScatterPoint
+	QueueDepth     int
+	SampleSeed     int64
+	Latencies      []time.Duration
+	LatExact       bool
 }
 
 // Run executes the scan. emit may be nil. Data is returned even when err is
@@ -155,6 +179,16 @@ func Run(ctx context.Context, dev Device, plan layout.Plan, cfg Config, pause Pa
 		return Data{}, fmt.Errorf("nothing to scan")
 	}
 	agg := newAggregator(plan.BlockCount, plan.SectorSize, cfg.Slow)
+	agg.labels = cfg.Scale.Labels()
+	if cfg.Mode == ModeRandom {
+		agg.keepEmpty = true
+		wall := time.Now()
+		err := runRandom(ctx, dev, plan, cfg, pause, agg, emit)
+		agg.wall = time.Since(wall)
+		agg.queueDepth = cfg.QueueDepth
+		agg.sampleSeed = cfg.Seed
+		return agg.finish(), err
+	}
 	buf := device.Aligned(plan.BlockBytes)
 	exp := device.Aligned(plan.BlockBytes)
 	if buf == nil {
@@ -173,11 +207,13 @@ func Run(ctx context.Context, dev Device, plan layout.Plan, cfg Config, pause Pa
 		primary = PhaseWrite
 	}
 	err := runPhase(ctx, dev, plan, cfg, pause, agg, buf, exp, primary, true, &done, total, wall, emit)
+	agg.wall = time.Since(wall)
 	if err != nil {
 		return agg.finish(), err
 	}
 	if cfg.Mode == ModeErase && cfg.Verify {
 		err = runPhase(ctx, dev, plan, cfg, pause, agg, buf, exp, PhaseVerify, false, &done, total, wall, emit)
+		agg.wall = time.Since(wall)
 	}
 	return agg.finish(), err
 }
@@ -346,8 +382,15 @@ func oneBlock(ctx context.Context, dev Device, cfg Config, buf, exp []byte, phas
 		}
 	}
 	res.MBs = megabytesPerSecond(length, total)
-	res.Bucket = buckets.Classify(total)
+	res.Bucket = classify(cfg, total)
 	return res, stopNone, nil
+}
+
+func classify(cfg Config, d time.Duration) buckets.ID {
+	if cfg.Scale.Name == "" {
+		return buckets.Classify(d)
+	}
+	return cfg.Scale.Classify(d)
 }
 
 func snapshot(phase string, done, total int, res Result, agg *aggregator, pause Pauser, wall time.Time) Snapshot {
@@ -376,6 +419,7 @@ func snapshot(phase string, done, total int, res Result, agg *aggregator, pause 
 	if pause != nil {
 		s.Paused = pause.Paused()
 	}
+	s.Labels = agg.labels
 	return s
 }
 

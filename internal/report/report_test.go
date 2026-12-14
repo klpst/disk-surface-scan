@@ -14,7 +14,7 @@ func TestInterpretThresholds(t *testing.T) {
 	for i := 0; i < 1000; i++ {
 		healthy.Add(buckets.Under5)
 	}
-	text := strings.Join(Interpret(healthy, 128*1024, nil), " ")
+	text := strings.Join(Interpret(healthy, 128*1024, nil, ""), " ")
 	if !strings.Contains(text, "healthy") {
 		t.Fatalf("healthy: %s", text)
 	}
@@ -27,7 +27,7 @@ func TestInterpretThresholds(t *testing.T) {
 		bad.Add(buckets.Over500)
 	}
 	bad.Add(buckets.Error)
-	text = strings.Join(Interpret(bad, 128*1024, nil), " ")
+	text = strings.Join(Interpret(bad, 128*1024, nil, ""), " ")
 	if !strings.Contains(text, "dying") || !strings.Contains(text, "unreadable") {
 		t.Fatalf("bad: %s", text)
 	}
@@ -151,6 +151,20 @@ func TestCSV(t *testing.T) {
 	}
 }
 
+func TestInterpretSSDDoesNotTalkAboutInnerTracks(t *testing.T) {
+	var c buckets.Counts
+	for i := 0; i < 100; i++ {
+		c.Add(buckets.Under5)
+	}
+	text := strings.Join(Interpret(c, 128*1024, nil, "ssd"), " ")
+	if strings.Contains(text, "inner tracks") || strings.Contains(text, "hard disk at the default") {
+		t.Fatalf("ssd text mentions a hard disk: %s", text)
+	}
+	if !strings.Contains(text, "flat") || !strings.Contains(text, "CrystalDiskInfo") {
+		t.Fatalf("%s", text)
+	}
+}
+
 func TestTrackEnds(t *testing.T) {
 	points := make([]scan.Point, 30)
 	for i := range points {
@@ -160,7 +174,7 @@ func TestTrackEnds(t *testing.T) {
 	for i := 27; i < 30; i++ {
 		points[i].MBs = 40
 	}
-	text := strings.Join(Interpret(buckets.Counts{}, 128*1024, points), " ")
+	text := strings.Join(Interpret(buckets.Counts{}, 128*1024, points, ""), " ")
 	// zero blocks short-circuits before the track note
 	if !strings.Contains(text, "No blocks") {
 		t.Fatal(text)
@@ -169,7 +183,7 @@ func TestTrackEnds(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		c.Add(buckets.Under5)
 	}
-	text = strings.Join(Interpret(c, 128*1024, points), " ")
+	text = strings.Join(Interpret(c, 128*1024, points, ""), " ")
 	if !strings.Contains(text, "inner tracks") && !strings.Contains(text, "falls") {
 		t.Fatalf("expected an end-of-disk note: %s", text)
 	}

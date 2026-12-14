@@ -6,6 +6,11 @@ import (
 	"os"
 )
 
+// DisableCache reports that caching could not be turned off.
+func DisableCache(f *os.File) (bool, string) {
+	return false, "caching could not be disabled on this operating system"
+}
+
 func openFile(path string, write bool, fi os.FileInfo) (*os.File, bool, string, error) {
 	flag := os.O_RDONLY
 	if write {

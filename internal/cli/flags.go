@@ -30,6 +30,15 @@ type scanOpts struct {
 	confirm     string
 	dryRun      bool
 	quiet       bool
+	media       string
+	samples     int
+	seed        int64
+	seedGiven   bool
+	queueDepth  int
+	path        string
+	blockGiven  bool
+	sizeGiven   bool
+	slowGiven   bool
 }
 
 func parseScanFlags(mode string, args []string, errW io.Writer) (scanOpts, error) {
@@ -51,6 +60,11 @@ func parseScanFlags(mode string, args []string, errW io.Writer) (scanOpts, error
 	confirm := fs.String("confirm", "", "erase confirmation token")
 	dry := fs.Bool("dry-run", false, "print the range and do not touch the target")
 	quiet := fs.Bool("quiet", false, "suppress the live progress line")
+	mediaFlag := fs.String("media", "auto", "hdd, ssd, or auto")
+	samples := fs.Int("samples", 20000, "random-read sample count")
+	seed := fs.Int64("seed", 0, "random-read seed; 0 picks one and prints it")
+	queue := fs.Int("queue-depth", 1, "random-read queue depth (1 to 32)")
+	volPath := fs.String("path", "", "mounted volume for write-file")
 	fs.Usage = func() { fmt.Fprint(errW, helpText) }
 	flagArgs, positional := splitScanArgs(args)
 	if err := fs.Parse(flagArgs); err != nil {
@@ -67,7 +81,14 @@ func parseScanFlags(mode string, args []string, errW io.Writer) (scanOpts, error
 	case len(positional) > 0:
 		return scanOpts{}, &exitError{code: 2, msg: "unexpected arguments: " + strings.Join(positional, " ")}
 	}
-	if dev == "" {
+	if mode == "write-file" {
+		if dev != "" {
+			return scanOpts{}, &exitError{code: 2, msg: "write-file does not use --device. Pass --path and the directory of a mounted volume."}
+		}
+		if strings.TrimSpace(*volPath) == "" {
+			return scanOpts{}, &exitError{code: 2, msg: "write-file needs --path, the directory of a mounted volume"}
+		}
+	} else if dev == "" {
 		return scanOpts{}, &exitError{code: 2, msg: "missing --device. Pass a whole disk such as disk2, or a regular file."}
 	}
 	blockBytes, err := human.ParseBytes(*blockStr)
@@ -96,12 +117,36 @@ func parseScanFlags(mode string, args []string, errW io.Writer) (scanOpts, error
 	if *retries < 0 {
 		return scanOpts{}, &exitError{code: 2, msg: "--retries must be zero or positive"}
 	}
+	switch strings.ToLower(*mediaFlag) {
+	case "auto", "hdd", "ssd":
+	default:
+		return scanOpts{}, &exitError{code: 2, msg: "--media must be hdd, ssd, or auto"}
+	}
+	if *samples < 1 {
+		return scanOpts{}, &exitError{code: 2, msg: "--samples must be at least 1"}
+	}
+	if *queue < 1 || *queue > 32 {
+		return scanOpts{}, &exitError{code: 2, msg: "--queue-depth must be from 1 to 32"}
+	}
+	var blockGiven, sizeGiven, slowGiven, seedGiven bool
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "block-size":
+			blockGiven = true
+		case "size":
+			sizeGiven = true
+		case "slow-ms":
+			slowGiven = true
+		case "seed":
+			seedGiven = true
+		}
+	})
 	return scanOpts{
 		device:      dev,
 		startLBA:    *start,
 		blocks:      *blocks,
-		sizeBytes:   sizeBytes,
-		blockBytes:  int(blockBytes),
+		sizeBytes:   sizeBytesFor(mode, sizeBytes, sizeGiven),
+		blockBytes:  blockBytesFor(mode, int(blockBytes), blockGiven),
 		sector:      *sector,
 		slow:        time.Duration(*slowMS * float64(time.Millisecond)),
 		timeout:     *timeout,
@@ -113,17 +158,44 @@ func parseScanFlags(mode string, args []string, errW io.Writer) (scanOpts, error
 		confirm:     *confirm,
 		dryRun:      *dry,
 		quiet:       *quiet,
+		media:       strings.ToLower(*mediaFlag),
+		samples:     *samples,
+		seed:        *seed,
+		seedGiven:   seedGiven,
+		queueDepth:  *queue,
+		path:        *volPath,
+		blockGiven:  blockGiven,
+		sizeGiven:   sizeGiven,
+		slowGiven:   slowGiven,
 	}, nil
 }
 
 // splitScanArgs lets a device path sit before or after flags.
 // The standard flag parser stops at the first non-flag, which would swallow
 // later options.
+func blockBytesFor(mode string, parsed int, given bool) int {
+	if mode == "random" && !given {
+		return 4096
+	}
+	if mode == "write-file" && !given {
+		return 1 << 20
+	}
+	return parsed
+}
+
+func sizeBytesFor(mode string, parsed int64, given bool) int64 {
+	if mode == "write-file" && !given {
+		return 16 << 30
+	}
+	return parsed
+}
+
 func splitScanArgs(args []string) (flags, positional []string) {
 	takesValue := map[string]bool{
 		"device": true, "start-lba": true, "blocks": true, "size": true,
 		"block-size": true, "sector-size": true, "slow-ms": true,
 		"timeout": true, "retries": true, "output": true, "confirm": true,
+		"media": true, "samples": true, "seed": true, "queue-depth": true, "path": true,
 	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]

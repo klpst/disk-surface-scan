@@ -56,6 +56,9 @@ func notes(d Disk) string {
 	if len(d.Mounts) > 0 {
 		parts = append(parts, "mounted: "+strings.Join(d.Mounts, ", "))
 	}
+	if d.MediaHow == "model" && d.SolidState != "" {
+		parts = append(parts, d.SolidState+" from model name")
+	}
 	if d.System {
 		parts = append(parts, "scan requires --allow-system-disk")
 	}

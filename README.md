@@ -60,9 +60,14 @@ sudo disk-surface-scan butterfly --device disk2 --output ~/Desktop/hgst
 
 diskutil unmountDisk disk2
 sudo disk-surface-scan erase --device disk2 --verify
+
+sudo disk-surface-scan random --device disk2 --samples 20000
+sudo disk-surface-scan read --device disk2 --block-size 1MiB --size 10GiB
+
+disk-surface-scan write-file --path /Volumes/DISK --size 16GiB
 ```
 
-`list` uses `diskutil` and prints the model, size, where the disk sits, the bus (`BusProtocol`, such as USB, SATA, or Apple Fabric), and SSD or HDD when diskutil actually reports it. A USB enclosure often leaves Solid State as "info not available"; the media column stays `-` in that case rather than guessing. Internal disks and the boot disk are marked. The scan commands refuse them unless you pass `--allow-system-disk`.
+`list` uses `diskutil` and prints the model, size, where the disk sits, the bus (`BusProtocol`, such as USB, SATA, or Apple Fabric), and SSD or HDD. diskutil's SolidState flag is used when it is set. If it is missing, the model name is checked for tokens such as `NVMe` or `SSD`, and the note says the guess came from the model. Otherwise the column stays `-` and a later scan can label the disk `likely SSD (measured)` from a flat sub-millisecond profile. `--media hdd` or `--media ssd` overrides that. Internal disks and the boot disk are marked. The scan commands refuse them unless you pass `--allow-system-disk`.
 
 A synthesized APFS container (the virtual disk `diskutil list` prints under the physical one) is labeled `APFS container on disk4; scan disk4`. Scanning that container is refused. The surface test belongs on the physical disk. An attached disk image stays scannable; that is the safe way to try the raw-device path.
 
@@ -87,7 +92,12 @@ Average speed is total successful bytes divided by the time those transfers took
 | `--start-lba` | `0` | First logical block |
 | `--blocks` | `0` | Stop after this many blocks. `0` means no block cap |
 | `--size` | | Stop after this many bytes, for example `10GiB`. Whichever of `--blocks` and `--size` is hit first wins |
-| `--block-size` | `128KiB` | Timed transfer size. 128 KiB is 256 sectors of 512 bytes |
+| `--block-size` | `128KiB` (`4KiB` for random, `1MiB` for write-file) | Timed transfer size. 128 KiB is 256 sectors of 512 bytes. Up to 16 MiB. `1MiB` is the useful size for enclosure throughput |
+| `--media` | `auto` | `hdd`, `ssd`, or `auto` |
+| `--samples` | `20000` | How many blocks `random` reads |
+| `--seed` | new each run | Makes a `random` run repeatable. Printed in the report |
+| `--queue-depth` | `1` | Parallel reads for `random` (1–32). Above 1 also reports IOPS |
+| `--path` | | Mounted volume for `write-file` |
 | `--sector-size` | disk's logical size, else 512 | Power of two, at least 512 |
 | `--slow-ms` | `50` | Blocks at least this slow are listed in the HTML report |
 | `--timeout` | `60s` | Give up on one block after this long, count it as an error, and continue. `0` waits until the drive answers |
@@ -163,9 +173,21 @@ What is worrying, at that default block size:
 - **1% or more of blocks at 50 ms or slower.** For a sequential read, that is a disk wearing out.
 - **A smaller set of blocks at 50 ms or slower** (around 0.1%, or 20 or more). Look at the map. A tight cluster is worse than the same count scattered one by one.
 
-A block size much larger than 128 KiB moves healthy reads into slower buckets, because the bucket is a time, not a speed. The report prints the MB/s that 5 ms and 50 ms correspond to for the block size you actually used.
+A block size much larger than 128 KiB moves healthy hard-disk reads into slower buckets, because the bucket is a time, not a speed. The report prints the MB/s that 5 ms and 50 ms correspond to for the block size you actually used. A sequential read at `--block-size 1MiB` is the measurement for how fast the USB path can move data; the 128 KiB default is the measurement for per-block latency.
 
-The HTML file is self-contained: inline CSS and SVG, no scripts, no network. It has the speed-versus-position graph, the coloured block map, the bucket counts, the slow and failed blocks, the disk description, and the parameters. The CSV next to it has every block (`phase,seq,block,lba,offset,bytes,latency_ms,mb_s,bucket,status,retries,error`), including ones the HTML list truncates after 2000 rows.
+### SSDs, including NVMe in a USB bridge
+
+An SSD does not get slower toward the inner tracks. Latency should be flat. The SSD scale is `<0.5`, `<1`, `<2`, `<5`, `<20`, `>20` ms. A healthy NVMe drive behind USB 3 at 128 KiB is usually entirely under 1 ms; stalls of several milliseconds, and a fat tail in p99 or p99.9, are the signal. The report says so when the disk is detected as an SSD, and it does not talk about inner tracks.
+
+Wear, terabytes written, and temperature are SMART attributes. On macOS they are usually not readable over USB. Use CrystalDiskInfo on Windows or `smartctl` on Linux for those.
+
+`random` reads scattered blocks (default 4 KiB, 20000 samples, a new seed each run). The report has IOPS, MB/s, the latency scale for the detected media, percentiles, a scatter of latency against position, and a block map of the samples. Pass `--seed` to repeat a run. `--queue-depth` above 1 issues that many reads at once.
+
+`write-file` writes a temporary file on a mounted volume (`--path /Volumes/DISK`, default 16 GiB) and deletes it, including after Ctrl+C. It does not open the raw disk and does not need sudo. It does add wear. The plot is MB/s against bytes written, so a drop from the SLC cache to the sustained rate shows up. It refuses the system volume unless `--allow-system-disk` is set, and it refuses to start when free space is under the size plus a 10% margin.
+
+The summary prints p50, p90, p99, p99.9, and max for every scan mode.
+
+The HTML file is self-contained: inline CSS and SVG, no scripts, no network. It has the speed-versus-position graph, the latency scatter, the coloured block map, the bucket counts, the percentiles, the slow and failed blocks, the disk description, and the parameters. The CSV next to it has every block (`phase,seq,block,lba,offset,bytes,latency_ms,mb_s,bucket,status,retries,error`), including ones the HTML list truncates after 2000 rows.
 
 ## SMART
 
@@ -203,7 +225,7 @@ GitHub Actions runs those tests and cross-compiles `darwin/arm64` and `darwin/am
 
 ## Later releases
 
-v0.1.1 is the stable formula. For a later tag, download the GitHub archive of that tag (not a local `git archive`; the bytes differ), put its `sha256` next to the new `url` in `Formula/disk-surface-scan.rb`, and keep the `head` line.
+v0.2.0 is the stable formula. For a later tag, download the GitHub archive of that tag (not a local `git archive`; the bytes differ), put its `sha256` next to the new `url` in `Formula/disk-surface-scan.rb`, and keep the `head` line.
 
 ## License
 
