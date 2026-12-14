@@ -4,7 +4,6 @@
 
 It is a clean-room program for macOS. The idea — a latency map of the surface, a linear pass, a butterfly pass, and a destructive write pass — is the sort of check the Windows freeware HDDScan is known for. Nothing here was taken from that program. It was not downloaded, decompiled, or copied. macOS has no free tool that shows per-block read latency, which is the gap this fills.
 
-The intended check is a used 2.5" drive (for example an HGST Z7K500, 500 GB) in a USB 3 enclosure (for example an ORICO USB 3.1 Gen 1 box) on an Apple Silicon Mac. Reads are non-destructive. The erase mode is not.
 
 ## Install
 
