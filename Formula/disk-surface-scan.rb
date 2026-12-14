@@ -10,15 +10,15 @@
 # github.com/klpst/homebrew-disk-surface-scan, which is a different repository.
 # A separate tap repo is not required when the URL above is used.
 #
-# `url` is the GitHub archive of tag v0.1.1. `sha256` is of that exact file,
+# `url` is the GitHub archive of tag v0.2.0. `sha256` is of that exact file,
 # not of a locally created git archive. `head` remains so
 # `brew install --HEAD` still builds main.
 
 class DiskSurfaceScan < Formula
   desc "Per-block disk surface scanner with a latency map"
   homepage "https://github.com/klpst/disk-surface-scan"
-  url "https://github.com/klpst/disk-surface-scan/archive/refs/tags/v0.1.1.tar.gz"
-  sha256 "09e153b863498292b6e8f6d1f04d81c548f030d5ba1dbc360d588a7bf239e5ec"
+  url "https://github.com/klpst/disk-surface-scan/archive/refs/tags/v0.2.0.tar.gz"
+  sha256 "7d34643eeba9d37a57bbdb78dba431f7a97c154dcf4d6692b7a4d08b61d20458"
   license "MIT"
   head "https://github.com/klpst/disk-surface-scan.git", branch: "main"
 
@@ -26,7 +26,7 @@ class DiskSurfaceScan < Formula
   depends_on :macos
 
   def install
-    # Stable installs use the formula version (0.1.1). HEAD installs use
+    # Stable installs use the formula version (0.2.0). HEAD installs use
     # Homebrew's HEAD revision. Either way it is the formula version.
     ldflags = "-s -w -X github.com/klpst/disk-surface-scan/internal/cli.Version=#{version}"
     system "go", "build", *std_go_args(ldflags: ldflags), "./cmd/disk-surface-scan"
