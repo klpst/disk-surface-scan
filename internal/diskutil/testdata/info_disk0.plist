@@ -16,8 +16,10 @@
 	<true/>
 	<key>SolidState</key>
 	<true/>
-	<key>Protocol</key>
-	<string>PCI-Express</string>
+	<key>BusProtocol</key>
+	<string>Apple Fabric</string>
+	<key>DeviceLocation</key>
+	<string>Internal</string>
 	<key>WholeDisk</key>
 	<true/>
 	<key>Content</key>

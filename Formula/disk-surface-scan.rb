@@ -3,6 +3,7 @@
 # This repository is the tap. After it is on GitHub:
 #
 #   brew tap klpst/disk-surface-scan https://github.com/klpst/disk-surface-scan
+#   brew trust --formula klpst/disk-surface-scan/disk-surface-scan
 #   brew install --HEAD disk-surface-scan
 #
 # `brew tap klpst/disk-surface-scan` with no URL looks for

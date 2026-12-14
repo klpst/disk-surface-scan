@@ -543,8 +543,9 @@ Usage:
 
 The device may be a whole disk (disk2, /dev/disk2, /dev/rdisk2) or a regular
 file / raw disk image, which is the safe way to try the tool. Partitions
-(disk2s1) are refused. The boot disk and internal disks are refused unless
-you pass --allow-system-disk.
+(disk2s1) are refused. A synthesized APFS container is refused; scan the
+physical disk named in list. The boot disk and internal disks are refused
+unless you pass --allow-system-disk.
 
 Flags:
   --device string       whole disk or regular file

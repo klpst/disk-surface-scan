@@ -16,13 +16,22 @@
 	<true/>
 	<key>SolidState</key>
 	<true/>
-	<key>Protocol</key>
-	<string>Disk Image</string>
+	<key>BusProtocol</key>
+	<string>Apple Fabric</string>
+	<key>DeviceLocation</key>
+	<string>Internal</string>
 	<key>WholeDisk</key>
 	<true/>
 	<key>Content</key>
 	<string>Apple_APFS</string>
 	<key>VirtualOrPhysical</key>
 	<string>Virtual</string>
+	<key>APFSPhysicalStores</key>
+	<array>
+		<dict>
+			<key>APFSPhysicalStore</key>
+			<string>disk0s2</string>
+		</dict>
+	</array>
 </dict>
 </plist>

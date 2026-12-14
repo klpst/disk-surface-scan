@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>DeviceIdentifier</key>
+	<string>disk8</string>
+	<key>DeviceNode</key>
+	<string>/dev/disk8</string>
+	<key>MediaName</key>
+	<string>Disk Image</string>
+	<key>Size</key>
+	<integer>67108864</integer>
+	<key>DeviceBlockSize</key>
+	<integer>512</integer>
+	<key>Internal</key>
+	<false/>
+	<key>BusProtocol</key>
+	<string>Disk Image</string>
+	<key>SolidState</key>
+	<true/>
+	<key>WholeDisk</key>
+	<true/>
+	<key>Content</key>
+	<string>GUID_partition_scheme</string>
+	<key>VirtualOrPhysical</key>
+	<string>Virtual</string>
+</dict>
+</plist>

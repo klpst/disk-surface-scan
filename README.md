@@ -14,10 +14,13 @@ There is no release tarball yet, so Homebrew can build from `main` only:
 
 ```bash
 brew tap klpst/disk-surface-scan https://github.com/klpst/disk-surface-scan
+brew trust --formula klpst/disk-surface-scan/disk-surface-scan
 brew install --HEAD disk-surface-scan
 ```
 
-If the short name is not found, use the tap-qualified formula:
+Homebrew asks you to trust a formula that does not come from a Homebrew-owned tap before it will build it. `brew trust` is that step. The formula name in the command is the tap-qualified one.
+
+If `brew install` cannot see the formula by the short name, use the same qualified name:
 
 ```bash
 brew install --HEAD klpst/disk-surface-scan/disk-surface-scan
@@ -49,7 +52,9 @@ diskutil unmountDisk disk2
 sudo disk-surface-scan erase --device disk2 --verify
 ```
 
-`list` uses `diskutil` and prints the model, size, and whether the disk is internal or external. Internal disks and the boot disk are marked. The scan commands refuse them unless you pass `--allow-system-disk`.
+`list` uses `diskutil` and prints the model, size, where the disk sits, the bus (`BusProtocol`, such as USB, SATA, or Apple Fabric), and SSD or HDD when diskutil actually reports it. A USB enclosure often leaves Solid State as "info not available"; the media column stays `-` in that case rather than guessing. Internal disks and the boot disk are marked. The scan commands refuse them unless you pass `--allow-system-disk`.
+
+A synthesized APFS container (the virtual disk `diskutil list` prints under the physical one) is labeled `APFS container on disk4; scan disk4`. Scanning that container is refused. The surface test belongs on the physical disk. An attached disk image stays scannable; that is the safe way to try the raw-device path.
 
 `--device` accepts `disk2`, `/dev/disk2`, or `/dev/rdisk2`. The scan opens the raw character device `/dev/rdiskN`, turns on `F_NOCACHE`, and turns read-ahead off, so a block's time is the disk's time and not the unified buffer cache. That open needs root:
 
@@ -168,7 +173,8 @@ macOS cannot read SMART through most USB enclosures. If `smartctl` (from `brew i
 ## Safety
 
 - **Read and butterfly do not write.** They still make a failing disk do real work. Copy anything you care about off the drive before a long scan.
-- **Internal disks and the boot disk are refused.** That includes the physical disk behind the APFS container that holds `/`, not only the synthesized `disk3` volume. `--allow-system-disk` overrides the refusal. Do not pass it for a drive you boot from unless you understand you are reading or erasing that drive.
+- **Internal disks and the boot disk are refused.** That includes the physical disk behind the APFS container that holds `/`, not only the synthesized volume. `--allow-system-disk` overrides the refusal. Do not pass it for a drive you boot from unless you understand you are reading or erasing that drive.
+- **Synthesized APFS containers are refused.** `list` names the physical disk (`APFS container on disk4; scan disk4`). `--allow-system-disk` does not override this. Scan the physical disk. Disk images stay allowed.
 - **Erase destroys the selected range.** It is not recoverable from this tool. The disk must have no mounted volumes (`diskutil unmountDisk disk2`). You must type the disk identifier (`disk2`) or pass `--confirm disk2`. A wrong confirmation writes nothing. `--dry-run` prints the range and writes nothing.
 - Erase writes a pattern that includes the LBA, and flushes each block (`F_FULLFSYNC` on macOS) before the timer stops, so the time includes the media. `--verify` reads it back afterwards and reports mismatches.
 - The tool never creates or truncates the target. Opening for erase is `O_RDWR` without `O_TRUNC`.
