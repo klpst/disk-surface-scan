@@ -4,6 +4,8 @@ package cli
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -15,10 +17,12 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/klpst/disk-surface-scan/internal/buckets"
 	"github.com/klpst/disk-surface-scan/internal/device"
 	"github.com/klpst/disk-surface-scan/internal/diskutil"
 	"github.com/klpst/disk-surface-scan/internal/human"
 	"github.com/klpst/disk-surface-scan/internal/layout"
+	"github.com/klpst/disk-surface-scan/internal/media"
 	"github.com/klpst/disk-surface-scan/internal/progress"
 	"github.com/klpst/disk-surface-scan/internal/report"
 	"github.com/klpst/disk-surface-scan/internal/scan"
@@ -28,7 +32,7 @@ import (
 
 // Version is stamped by the Homebrew formula via -X. The default matches the
 // release this tree is written for.
-var Version = "0.1.1"
+var Version = "0.2.0"
 
 // Stdio is the process standard streams. Tests pass buffers.
 type Stdio struct {
@@ -81,8 +85,10 @@ func dispatch(args []string, stdio Stdio) error {
 		return nil
 	case "list":
 		return cmdList(stdio)
-	case "read", "butterfly", "erase":
+	case "read", "butterfly", "erase", "random":
 		return cmdScan(args[0], args[1:], stdio)
+	case "write-file":
+		return cmdWriteFile(args[1:], stdio)
 	default:
 		return &exitError{code: 2, msg: fmt.Sprintf("unknown command %q\n\n%s", args[0], helpText)}
 	}
@@ -278,6 +284,17 @@ func cmdScan(mode string, args []string, stdio Stdio) error {
 		fmt.Fprintln(stdio.Err, "Press p then Enter to pause or resume. Ctrl+C stops and writes a partial report.")
 	}
 
+	det := media.ApplyFlag(opts.media, mediaFromTarget(tgt))
+	if !opts.slowGiven && det.Kind == media.SSD {
+		opts.slow = 5 * time.Millisecond
+	}
+	if mode == scan.ModeRandom && !opts.seedGiven {
+		opts.seed = newSeed()
+	}
+	scale := buckets.HDD()
+	if det.Kind == media.SSD {
+		scale = buckets.SSD()
+	}
 	started := time.Now()
 	data, scanErr := scan.Run(ctx, h, plan, scan.Config{
 		Mode:       mode,
@@ -285,6 +302,10 @@ func cmdScan(mode string, args []string, stdio Stdio) error {
 		Retries:    opts.retries,
 		Timeout:    opts.timeout,
 		Verify:     opts.verify,
+		Scale:      scale,
+		Samples:    opts.samples,
+		Seed:       opts.seed,
+		QueueDepth: opts.queueDepth,
 		OnEvent:    func(msg string) { pr.Event(msg) },
 		OnProgress: func(s scan.Snapshot) { pr.Progress(s) },
 	}, pause, func(r scan.Result) error {
@@ -300,6 +321,12 @@ func cmdScan(mode string, args []string, stdio Stdio) error {
 		return err
 	}
 
+	if det.Kind == "" && data.LatExact {
+		if measured, ok := media.FromLatency(data.Latencies); ok {
+			det = measured
+			data.Primary = rebucket(data.Latencies, int(data.Primary[buckets.Error]), buckets.SSD())
+		}
+	}
 	partial := scanErr != nil
 	reason := ""
 	if errors.Is(scanErr, scan.ErrInterrupted) {
@@ -360,11 +387,29 @@ func cmdScan(mode string, args []string, stdio Stdio) error {
 		Elapsed:       finished.Sub(started),
 		BlockBytes:    plan.BlockBytes,
 		BlockCount:    plan.BlockCount,
+		MediaKind:     det.Kind,
+		MediaLine:     mediaLine(det),
+		HasPct:        len(data.Pct) == 5,
+		IOPS:          data.IOPS,
+		WallMBs:       data.WallMBs,
+		Scatter:       data.Scatter,
+	}
+	if len(data.Pct) == 5 {
+		in.P50, in.P90, in.P99, in.P999 = data.Pct[0], data.Pct[1], data.Pct[2], data.Pct[3]
+		in.Max = data.Pct[4]
+	}
+	in.Params = append(in.Params, report.KV{Key: "Media", Value: mediaLine(det)})
+	if mode == scan.ModeRandom {
+		in.Params = append(in.Params,
+			report.KV{Key: "Samples", Value: fmt.Sprintf("%d", data.Primary.Total())},
+			report.KV{Key: "Seed", Value: fmt.Sprintf("%d", opts.seed)},
+			report.KV{Key: "Queue depth", Value: fmt.Sprintf("%d", opts.queueDepth)},
+		)
 	}
 	if err := report.WriteFile(htmlPath, in); err != nil {
 		return err
 	}
-	writeSummary(stdio.Out, data, finished.Sub(started), htmlPath, csvPath, partial, smartSection.Summary)
+	writeSummary(stdio.Out, data, finished.Sub(started), htmlPath, csvPath, partial, smartSection.Summary, mediaLine(det))
 	if errors.Is(scanErr, scan.ErrInterrupted) {
 		return &exitError{code: 130, msg: "interrupted; partial report written to " + htmlPath}
 	}
@@ -548,12 +593,63 @@ func modeTitle(mode string) string {
 		return "Butterfly read"
 	case scan.ModeErase:
 		return "Erase (write)"
+	case scan.ModeRandom:
+		return "Random read"
 	default:
 		return "Linear read"
 	}
 }
 
-func writeSummary(w io.Writer, data scan.Data, elapsed time.Duration, htmlPath, csvPath string, partial bool, smartLine string) {
+func mediaFromTarget(t target) media.Result {
+	kind := ""
+	label := t.Media
+	switch t.Media {
+	case "SSD":
+		kind = media.SSD
+	case "HDD":
+		kind = media.HDD
+	}
+	if kind != "" && label == "" {
+		if kind == media.SSD {
+			label = "SSD"
+		} else {
+			label = "HDD"
+		}
+	}
+	return media.Result{Kind: kind, How: t.MediaHow, Label: label, Detail: t.MediaDetail}
+}
+
+func mediaLine(det media.Result) string {
+	if det.Kind == "" {
+		return "Media: not identified. The hard-disk latency scale is used."
+	}
+	how := det.Detail
+	if how == "" {
+		how = det.How
+	}
+	return "Media: " + det.Label + " (" + how + ")."
+}
+
+func rebucket(lats []time.Duration, errs int, scale buckets.Scale) buckets.Counts {
+	var c buckets.Counts
+	for _, d := range lats {
+		c.Add(scale.Classify(d))
+	}
+	for i := 0; i < errs; i++ {
+		c.Add(buckets.Error)
+	}
+	return c
+}
+
+func newSeed() int64 {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return time.Now().UnixNano()
+	}
+	return int64(binary.LittleEndian.Uint64(b[:]) & 0x7fffffffffffffff)
+}
+
+func writeSummary(w io.Writer, data scan.Data, elapsed time.Duration, htmlPath, csvPath string, partial bool, smartLine, mediaLine string) {
 	word := "Finished"
 	if partial {
 		word = "Stopped"
@@ -578,6 +674,22 @@ func writeSummary(w io.Writer, data scan.Data, elapsed time.Duration, htmlPath, 
 		fmt.Fprintf(w, " (%s further ones are only in the CSV)", human.FormatInt(data.SlowOmitted))
 	}
 	fmt.Fprintf(w, ".\n")
+	if mediaLine != "" {
+		fmt.Fprintln(w, mediaLine)
+	}
+	if len(data.Pct) == 5 {
+		fmt.Fprintf(w, "Latency: p50 %s, p90 %s, p99 %s, p99.9 %s, max %s.\n",
+			data.Pct[0].Round(time.Microsecond), data.Pct[1].Round(time.Microsecond),
+			data.Pct[2].Round(time.Microsecond), data.Pct[3].Round(time.Microsecond),
+			data.Pct[4].Round(time.Microsecond))
+	}
+	if data.IOPS > 0 {
+		fmt.Fprintf(w, "Throughput: %.1f MB/s, %.0f IOPS", data.WallMBs, data.IOPS)
+		if data.QueueDepth > 1 {
+			fmt.Fprintf(w, ", queue depth %d", data.QueueDepth)
+		}
+		fmt.Fprintln(w, ".")
+	}
 	if smartLine != "" {
 		fmt.Fprintln(w, smartLine)
 	}
@@ -619,6 +731,8 @@ Usage:
   disk-surface-scan read       --device disk2 [flags]
   disk-surface-scan butterfly  --device disk2 [flags]
   disk-surface-scan erase      --device disk2 [flags]
+  disk-surface-scan random     --device disk2 [flags]
+  disk-surface-scan write-file --path /Volumes/DISK [flags]
   disk-surface-scan version
 
 The device may be a whole disk (disk2, /dev/disk2, /dev/rdisk2) or a regular
@@ -634,7 +748,12 @@ Flags:
   --size string         stop after this many bytes (for example 10GiB)
   --block-size string   timed I/O size (default 128KiB, 256 sectors of 512)
   --sector-size int     logical sector size (default: diskutil, else 512)
-  --slow-ms float       list blocks at least this slow (default 50)
+  --slow-ms float       list blocks at least this slow (default 50, or 5 for an SSD)
+  --media string        hdd, ssd, or auto (default auto)
+  --samples int         random reads to issue (default 20000)
+  --seed int            random-read seed (default: a new seed, printed in the report)
+  --queue-depth int     random-read queue depth, 1 to 32 (default 1)
+  --path string         mounted volume for write-file
   --timeout duration    per-block I/O timeout (default 60s, 0 waits forever)
   --retries int         extra attempts after a failed block (default 1)
   --output path         directory, or a file path ending in .html

@@ -19,6 +19,19 @@ const (
 	fFULLFSYNC = 51
 )
 
+// DisableCache turns on F_NOCACHE for an already open file. Write-file uses
+// it so a sequential write is not absorbed by the page cache.
+func DisableCache(f *os.File) (bool, string) {
+	if f == nil {
+		return false, "no file"
+	}
+	if err := fcntl(int(f.Fd()), fNOCACHE, 1); err != nil {
+		return false, "F_NOCACHE could not be set"
+	}
+	_ = fcntl(int(f.Fd()), fRDAHEAD, 0)
+	return true, "F_NOCACHE is on"
+}
+
 func openFile(path string, write bool, fi os.FileInfo) (*os.File, bool, string, error) {
 	flag := os.O_RDONLY
 	if write {

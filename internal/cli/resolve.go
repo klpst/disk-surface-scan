@@ -13,21 +13,23 @@ import (
 
 // target is one file image or one whole disk.
 type target struct {
-	Kind     string // "file" or "disk"
-	Arg      string
-	ID       string
-	OpenPath string
-	Confirm  string
-	Model    string
-	Where    string
-	Protocol string
-	Media    string
-	Node     string
-	RawNode  string
-	Size     int64
-	Sector   int
-	Mounts   []string
-	Warnings []string
+	Kind        string // "file" or "disk"
+	Arg         string
+	ID          string
+	OpenPath    string
+	Confirm     string
+	Model       string
+	Where       string
+	Protocol    string
+	Media       string
+	Node        string
+	RawNode     string
+	Size        int64
+	Sector      int
+	Mounts      []string
+	Warnings    []string
+	MediaHow    string
+	MediaDetail string
 }
 
 var partitionArg = regexp.MustCompile(`^(?:/dev/)?(?:r)?(disk[0-9]+)s[0-9]+$`)
@@ -75,20 +77,22 @@ func resolveDisk(id string, cat *diskutil.Catalog, allowSystem bool) (target, er
 		return target{}, &exitError{code: 2, msg: err.Error()}
 	}
 	t := target{
-		Kind:     "disk",
-		Arg:      id,
-		ID:       d.ID,
-		OpenPath: d.RawNode,
-		Confirm:  d.ID,
-		Model:    d.Model,
-		Where:    d.Where,
-		Protocol: d.Protocol,
-		Media:    d.SolidState,
-		Node:     d.Node,
-		RawNode:  d.RawNode,
-		Size:     d.Size,
-		Sector:   int(d.BlockSize),
-		Mounts:   append([]string(nil), d.Mounts...),
+		Kind:        "disk",
+		Arg:         id,
+		ID:          d.ID,
+		OpenPath:    d.RawNode,
+		Confirm:     d.ID,
+		Model:       d.Model,
+		Where:       d.Where,
+		Protocol:    d.Protocol,
+		Media:       d.SolidState,
+		MediaHow:    d.MediaHow,
+		MediaDetail: d.MediaDetail,
+		Node:        d.Node,
+		RawNode:     d.RawNode,
+		Size:        d.Size,
+		Sector:      int(d.BlockSize),
+		Mounts:      append([]string(nil), d.Mounts...),
 	}
 	if len(d.Mounts) > 0 {
 		t.Warnings = append(t.Warnings, fmt.Sprintf("%s is mounted (%s). A read is allowed, but the filesystem may be writing at the same time. Erase is refused until the disk is unmounted.", d.ID, strings.Join(d.Mounts, ", ")))

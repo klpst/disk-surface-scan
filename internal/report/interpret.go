@@ -11,7 +11,21 @@ import (
 // Interpret explains the bucket counts in plain language. The thresholds match
 // the README: they assume a block size near the default 128 KiB, where a
 // healthy USB 3 hard disk finishes a block in a few milliseconds.
-func Interpret(counts buckets.Counts, blockBytes int, points []scan.Point) []string {
+func Interpret(counts buckets.Counts, blockBytes int, points []scan.Point, kind string) []string {
+	if kind == "ssd" {
+		return interpretSSD(counts, blockBytes)
+	}
+	if kind == "write" {
+		return []string{
+			"This run wrote a temporary file on a mounted volume and then deleted it. It did not open the raw disk. The writes are real: they add wear on an SSD.",
+			"Burst speed is the start of the file. A later drop is the drive leaving its fast cache and writing at the sustained rate. The byte offset of that drop is in the summary.",
+			"Wear, terabytes written, and temperature are usually not readable over USB on macOS. Check them with CrystalDiskInfo on Windows or smartctl on Linux.",
+		}
+	}
+	return interpretHDD(counts, blockBytes, points)
+}
+
+func interpretHDD(counts buckets.Counts, blockBytes int, points []scan.Point) []string {
 	total := counts.Total()
 	if total == 0 {
 		return []string{"No blocks were scanned."}
@@ -83,6 +97,27 @@ func Interpret(counts buckets.Counts, blockBytes int, points []scan.Point) []str
 			))
 		}
 	}
+	return out
+}
+
+func interpretSSD(counts buckets.Counts, blockBytes int) []string {
+	total := counts.Total()
+	if total == 0 {
+		return []string{"No blocks were scanned."}
+	}
+	var out []string
+	out = append(out, fmt.Sprintf(
+		"Each timed block is %s. This disk is being read as an SSD, so latency should be flat from the first block to the last. A smooth drop toward the end of the disk is an inner-track effect of a hard disk and is not expected here. Spikes and stalls are what matter.",
+		human.FormatIEC(int64(blockBytes)),
+	))
+	out = append(out, "The buckets are exclusive ranges: \"<1\" means at least 0.5 ms and under 1 ms. On an SSD, blocks slower than a couple of milliseconds are the ones to look at.")
+	errs := counts[buckets.Error]
+	if errs > 0 {
+		out = append(out, fmt.Sprintf("%s blocks could not be read. On an SSD that is a failed read, not a slow track.", human.FormatInt(errs)))
+	} else {
+		out = append(out, "No unreadable blocks were recorded. A healthy SSD stays in the fastest buckets. A band of stalls, or a rising tail in the percentiles, is the failure mode to watch.")
+	}
+	out = append(out, "Wear, terabytes written, and temperature are SMART attributes. On macOS they are usually not readable over USB, whether the drive is a retail external disk or sits in a separate enclosure, because the USB bridge blocks them. Check those figures with CrystalDiskInfo on Windows or smartctl on Linux.")
 	return out
 }
 

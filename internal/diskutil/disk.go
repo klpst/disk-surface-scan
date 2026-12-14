@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/klpst/disk-surface-scan/internal/media"
 )
 
 // Disk is one whole disk reported by diskutil.
@@ -28,6 +30,8 @@ type Disk struct {
 	Container      bool // synthesized APFS container, not the physical media
 	DiskImage      bool
 	PhysicalStores []string // whole disks backing a container, e.g. disk4
+	MediaHow       string   // diskutil, model, or empty
+	MediaDetail    string
 }
 
 // Catalog is a snapshot of whole disks plus which identifiers belong to the
@@ -166,6 +170,15 @@ func diskFromInfo(id string, info *Value) Disk {
 	// GUID_partition_scheme and is not virtual, so this does not catch it.
 	d.Container = len(d.PhysicalStores) > 0 && (d.Virtual || looksLikeAPFSContainer(d.Content))
 	d.DiskImage = strings.EqualFold(d.Protocol, "Disk Image") || info.DictBool("DiskImage") || strings.EqualFold(info.DictString("DiskImage"), "true")
+	det := media.Detect(d.SolidState, d.Model)
+	d.MediaHow = det.How
+	d.MediaDetail = det.Detail
+	if det.How == "model" && det.Kind == media.SSD {
+		d.SolidState = "SSD"
+	}
+	if det.How == "model" && det.Kind == media.HDD {
+		d.SolidState = "HDD"
+	}
 	switch {
 	case d.Virtual:
 		d.Where = "virtual"
