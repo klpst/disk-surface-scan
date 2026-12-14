@@ -13,3 +13,8 @@ func List() (*Catalog, error) {
 func LiveMounts(id string) ([]string, error) {
 	return nil, fmt.Errorf("checking mount points uses diskutil and is only available on macOS")
 }
+
+// DiskForMount is only available on macOS.
+func DiskForMount(path string) (Disk, error) {
+	return Disk{}, fmt.Errorf("resolving a volume uses diskutil and is only available on macOS")
+}

@@ -5,8 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/klpst/disk-surface-scan/internal/scan"
+	"time"
 )
 
 func TestWriteFileDeletes(t *testing.T) {
@@ -26,8 +25,13 @@ func TestWriteFileDeletes(t *testing.T) {
 	if _, err := os.Stat(res.Path); !os.IsNotExist(err) {
 		t.Fatalf("temp file still present: %v", err)
 	}
-	if res.Bytes != 256*1024 || len(res.Points) == 0 {
+	if res.Bytes != 256*1024 || len(res.Points) == 0 || len(res.Chunks) != 4 {
 		t.Fatalf("%+v", res)
+	}
+	for _, c := range res.Chunks {
+		if c.Latency <= 0 || c.Bytes <= 0 {
+			t.Fatalf("chunk missing latency: %+v", c)
+		}
 	}
 }
 
@@ -72,16 +76,66 @@ func TestWriteFileRefusesTightSpace(t *testing.T) {
 	}
 }
 
+func TestSpeedsFlatCurveIsNotADrop(t *testing.T) {
+	// First chunk is warm-up. The rest stays inside a few percent of 610 MB/s,
+	// which is what a USB bridge looks like when it never leaves its cache.
+	chunks := []Chunk{chunkMB(1<<20, 281)}
+	for i := 1; i < 64; i++ {
+		mbps := 595.0
+		if i%2 == 0 {
+			mbps = 635
+		}
+		chunks = append(chunks, chunkMB(int64(i+1)<<20, mbps))
+	}
+	burst, sustained, dropAt, dropped := speeds(chunks)
+	if dropped || dropAt != 0 {
+		t.Fatalf("flat curve reported a drop at %d (burst %.1f sustained %.1f)", dropAt, burst, sustained)
+	}
+	if burst < 590 || burst > 640 || sustained < 580 || sustained > 650 {
+		t.Fatalf("burst %.1f sustained %.1f", burst, sustained)
+	}
+}
+
+func TestSpeedsIsolatedDipIsNotADrop(t *testing.T) {
+	chunks := make([]Chunk, 256)
+	for i := range chunks {
+		mbps := 610.0
+		if i == 120 {
+			mbps = 80
+		}
+		chunks[i] = chunkMB(int64(i+1)<<20, mbps)
+	}
+	_, _, dropAt, dropped := speeds(chunks)
+	if dropped || dropAt != 0 {
+		t.Fatalf("one slow chunk was treated as a cache cliff at %d", dropAt)
+	}
+}
+
 func TestSpeedsFindDrop(t *testing.T) {
-	var points []scan.Point
-	for i := 0; i < 20; i++ {
-		points = append(points, scan.Point{LBA: uint64((i + 1) * 1000), MBs: 400})
+	var chunks []Chunk
+	for i := 0; i < 80; i++ {
+		chunks = append(chunks, chunkMB(int64(i+1)<<20, 1000))
 	}
-	for i := 0; i < 20; i++ {
-		points = append(points, scan.Point{LBA: uint64((21 + i) * 1000), MBs: 80})
+	for i := 80; i < 160; i++ {
+		chunks = append(chunks, chunkMB(int64(i+1)<<20, 200))
 	}
-	burst, sustained, dropAt, dropped := speeds(points)
-	if !dropped || burst < 300 || sustained > 120 || dropAt == 0 {
+	burst, sustained, dropAt, dropped := speeds(chunks)
+	if !dropped || burst < 800 || sustained > burst*0.75 || dropAt == 0 {
 		t.Fatalf("burst %.1f sustained %.1f drop %d dropped %v", burst, sustained, dropAt, dropped)
+	}
+	// The cliff starts at 80 MiB. The window may notice it a little earlier.
+	if dropAt < 40<<20 || dropAt > 100<<20 {
+		t.Fatalf("drop offset %d is not near the cliff", dropAt)
+	}
+}
+
+func chunkMB(offset int64, mbps float64) Chunk {
+	const bytes = 1 << 20
+	sec := float64(bytes) / (mbps * 1e6)
+	return Chunk{
+		Offset:  offset,
+		Bytes:   bytes,
+		MBs:     mbps,
+		Latency: time.Duration(sec * float64(time.Second)),
 	}
 }

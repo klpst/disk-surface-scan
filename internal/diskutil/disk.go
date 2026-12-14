@@ -421,3 +421,56 @@ func scanTarget(d Disk) string {
 	}
 	return "one of " + strings.Join(d.PhysicalStores, ", ")
 }
+
+// DiskFromVolume resolves a mount-point plist to the whole disk a read scan
+// would use. lookup loads `diskutil info -plist` for a whole-disk id. A
+// synthesized APFS container is followed to its physical store. When that
+// store has no media of its own, the container's SolidState value is kept.
+func DiskFromVolume(volumeXML []byte, lookup func(id string) ([]byte, error)) (Disk, error) {
+	if lookup == nil {
+		return Disk{}, fmt.Errorf("no disk lookup")
+	}
+	vol, err := Parse(volumeXML)
+	if err != nil {
+		return Disk{}, fmt.Errorf("parse volume info: %w", err)
+	}
+	id := wholeID(firstNonEmpty(vol.DictString("ParentWholeDisk"), vol.DictString("PartOfWhole"), vol.DictString("DeviceIdentifier")))
+	if !strings.HasPrefix(id, "disk") {
+		return Disk{}, fmt.Errorf("volume info has no whole disk")
+	}
+	d, err := loadDisk(id, lookup)
+	if err != nil {
+		return Disk{}, err
+	}
+	if !d.Container || len(d.PhysicalStores) == 0 {
+		return d, nil
+	}
+	phys, err := loadDisk(d.PhysicalStores[0], lookup)
+	if err != nil {
+		return d, nil
+	}
+	if phys.MediaHow == "" && d.SolidState != "" {
+		det := media.Detect(d.SolidState, phys.Model)
+		phys.MediaHow = det.How
+		phys.MediaDetail = det.Detail
+		switch det.Kind {
+		case media.SSD:
+			phys.SolidState = "SSD"
+		case media.HDD:
+			phys.SolidState = "HDD"
+		}
+	}
+	return phys, nil
+}
+
+func loadDisk(id string, lookup func(id string) ([]byte, error)) (Disk, error) {
+	raw, err := lookup(id)
+	if err != nil {
+		return Disk{}, err
+	}
+	info, err := Parse(raw)
+	if err != nil {
+		return Disk{}, fmt.Errorf("parse diskutil info %s: %w", id, err)
+	}
+	return diskFromInfo(id, info), nil
+}

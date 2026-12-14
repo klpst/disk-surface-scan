@@ -119,7 +119,7 @@ func TestHTMLOfflineAndEscaped(t *testing.T) {
 
 func TestCSV(t *testing.T) {
 	var b strings.Builder
-	w, err := NewCSV(&b)
+	w, err := NewCSV(&b, buckets.Scale{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,6 +148,90 @@ func TestCSV(t *testing.T) {
 	}
 	if strings.Contains(text, "error\nnext") {
 		t.Fatal("newline leaked into the CSV")
+	}
+	if !strings.Contains(text, "<5") {
+		t.Fatalf("hdd scale missing: %s", text)
+	}
+}
+
+func TestCSVUsesReportScale(t *testing.T) {
+	var b strings.Builder
+	w, err := NewCSV(&b, buckets.SSD())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Write(scan.Result{Bucket: buckets.Under5, Status: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Write(scan.Result{Bucket: buckets.Under20, Status: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Write(scan.Result{Bucket: buckets.Under50, Status: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	text := b.String()
+	for _, label := range []string{"<0.5", "<1", "<2"} {
+		if !strings.Contains(text, label) {
+			t.Fatalf("missing SSD label %q in %s", label, text)
+		}
+	}
+	for _, hdd := range []string{",<5,", ",<20,", ",<50,"} {
+		if strings.Contains(text, hdd) {
+			t.Fatalf("HDD label %q in SSD csv: %s", hdd, text)
+		}
+	}
+}
+
+func TestHTMLHidesMapAndUsesSSDSlowLabel(t *testing.T) {
+	var b strings.Builder
+	err := Render(&b, Input{
+		Mode:      "Temporary file write",
+		Target:    "/Volumes/Backup",
+		MediaKind: "ssd",
+		HideMap:   true,
+		UseNotes:  true,
+		Notes:     []string{"No cache drop was seen within 16 GiB."},
+		SlowMS:    5,
+		Size:      16 << 30,
+		OKBytes:   16 << 30,
+		AvgMBs:    609,
+		Min:       1500 * time.Microsecond,
+		Max:       4 * time.Millisecond,
+		Counts:    buckets.Counts{buckets.Under5: 4},
+		Slow: []scan.Result{{
+			Phase:   "write",
+			LBA:     9999,
+			Offset:  4096,
+			Length:  1 << 20,
+			Latency: 2 * time.Millisecond,
+			MBs:     500,
+			Bucket:  buckets.Under5,
+			Status:  "ok",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := b.String()
+	if strings.Contains(html, "Block map") || strings.Contains(html, "No map") {
+		t.Fatal("write-file report still has a block map section")
+	}
+	if !strings.Contains(html, "at least 5") {
+		t.Fatal("slow threshold missing")
+	}
+	idx := strings.Index(html, "9,999")
+	if idx < 0 {
+		t.Fatal("slow row missing")
+	}
+	rest := html[idx:]
+	if len(rest) > 500 {
+		rest = rest[:500]
+	}
+	if !strings.Contains(rest, "&lt;0.5") {
+		t.Fatalf("slow row used the wrong scale: %s", rest)
 	}
 }
 
