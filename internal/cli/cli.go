@@ -32,7 +32,7 @@ import (
 
 // Version is stamped by the Homebrew formula via -X. The default matches the
 // release this tree is written for.
-var Version = "0.2.0"
+var Version = "0.2.1"
 
 // Stdio is the process standard streams. Tests pass buffers.
 type Stdio struct {
@@ -228,7 +228,7 @@ func cmdScan(mode string, args []string, stdio Stdio) error {
 	if err != nil {
 		return err
 	}
-	csvW, err := report.NewCSV(csvFile)
+	csvW, err := report.NewCSV(csvFile, buckets.HDD())
 	if err != nil {
 		_ = csvFile.Close()
 		return err
@@ -295,6 +295,7 @@ func cmdScan(mode string, args []string, stdio Stdio) error {
 	if det.Kind == media.SSD {
 		scale = buckets.SSD()
 	}
+	csvW.Use(scale)
 	started := time.Now()
 	data, scanErr := scan.Run(ctx, h, plan, scan.Config{
 		Mode:       mode,

@@ -49,6 +49,17 @@ func LiveMounts(id string) ([]string, error) {
 	return MountsFromList(listXML, id)
 }
 
+// DiskForMount resolves a mounted directory to the whole disk behind it.
+func DiskForMount(path string) (Disk, error) {
+	vol, err := run("info", "-plist", path)
+	if err != nil {
+		return Disk{}, err
+	}
+	return DiskFromVolume(vol, func(id string) ([]byte, error) {
+		return run("info", "-plist", id)
+	})
+}
+
 func run(args ...string) ([]byte, error) {
 	cmd := execCommand("diskutil", args...)
 	out, err := cmd.Output()

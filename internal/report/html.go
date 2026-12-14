@@ -67,6 +67,9 @@ type Input struct {
 	IOPS          float64
 	WallMBs       float64
 	Scatter       []scan.ScatterPoint
+	HideMap       bool
+	UseNotes      bool
+	Notes         []string
 }
 
 type view struct {
@@ -104,14 +107,18 @@ func Render(w io.Writer, in Input) error {
 		in.Generated = time.Now()
 	}
 	if in.Version == "" {
-		in.Version = "0.2.0"
+		in.Version = "0.2.1"
 	}
 	if in.SmartTitle == "" {
 		in.SmartTitle = "SMART"
 	}
+	notes := Interpret(in.Counts, in.BlockBytes, in.Points, in.MediaKind)
+	if in.UseNotes {
+		notes = in.Notes
+	}
 	v := view{
 		Input:     in,
-		Notes:     Interpret(in.Counts, in.BlockBytes, in.Points, in.MediaKind),
+		Notes:     notes,
 		Buckets:   bucketRows(in.Counts, in.MediaKind),
 		Generated: in.Generated.Format(time.RFC3339),
 		Elapsed:   in.Elapsed.Round(time.Millisecond).String(),
@@ -128,9 +135,11 @@ func Render(w io.Writer, in Input) error {
 		v.Graph = template.HTML(svg)
 		v.HasGraph = true
 	}
-	if svg := mapSVG(in.Cells, in.MapCols, in.MapRows); svg != "" {
-		v.Map = template.HTML(svg)
-		v.HasMap = true
+	if !in.HideMap {
+		if svg := mapSVG(in.Cells, in.MapCols, in.MapRows); svg != "" {
+			v.Map = template.HTML(svg)
+			v.HasMap = true
+		}
 	}
 	if svg := scatterSVG(in.Scatter); svg != "" {
 		v.Scatter = template.HTML(svg)
@@ -186,6 +195,12 @@ var page = template.Must(template.New("report").Funcs(template.FuncMap{
 	"printf": fmt.Sprintf,
 	"mbs":    func(v float64) string { return fmt.Sprintf("%.3f", v) },
 	"lba":    func(v uint64) string { return human.FormatInt(v) },
+	"bucket": func(kind string, id buckets.ID) string {
+		if kind == "ssd" {
+			return buckets.SSD().Label(id)
+		}
+		return buckets.HDD().Label(id)
+	},
 }).Parse(pageHTML))
 
 const pageHTML = `<!DOCTYPE html>
@@ -286,9 +301,11 @@ const pageHTML = `<!DOCTYPE html>
   <figure>{{.Scatter}}</figure>
   {{end}}
 
+  {{if not .HideMap}}
   <h2>Block map</h2>
   <p class="muted">Left to right, then top to bottom, from the first LBA in the test to the last. A cell shows the worst block in that stretch. Hover a cell for its range.</p>
   {{if .HasMap}}<figure>{{.Map}}</figure>{{else}}<p>No map.</p>{{end}}
+  {{end}}
 
   {{if .DidVerify}}
   <h2>Verify pass</h2>
@@ -322,7 +339,7 @@ const pageHTML = `<!DOCTYPE html>
         <td class="num">{{.Length}}</td>
         <td class="num">{{ms .Latency}}</td>
         <td class="num">{{mbs .MBs}}</td>
-        <td>{{.Bucket.Label}}</td>
+        <td>{{bucket $.MediaKind .Bucket}}</td>
         <td>{{.Status}}</td>
         <td class="num">{{.Retries}}</td>
         <td>{{.Error}}</td>
