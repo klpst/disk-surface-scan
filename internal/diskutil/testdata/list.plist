@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>WholeDisks</key>
+	<array>
+		<string>disk0</string>
+		<string>disk2</string>
+		<string>disk3</string>
+	</array>
+	<key>AllDisksAndPartitions</key>
+	<array>
+		<dict>
+			<key>DeviceIdentifier</key>
+			<string>disk0</string>
+			<key>Partitions</key>
+			<array>
+				<dict>
+					<key>DeviceIdentifier</key>
+					<string>disk0s1</string>
+				</dict>
+				<dict>
+					<key>DeviceIdentifier</key>
+					<string>disk0s2</string>
+				</dict>
+			</array>
+		</dict>
+		<dict>
+			<key>DeviceIdentifier</key>
+			<string>disk2</string>
+			<key>Partitions</key>
+			<array>
+				<dict>
+					<key>DeviceIdentifier</key>
+					<string>disk2s1</string>
+					<key>MountPoint</key>
+					<string>/Volumes/OLDHDD</string>
+				</dict>
+			</array>
+		</dict>
+		<dict>
+			<key>DeviceIdentifier</key>
+			<string>disk3</string>
+			<key>Partitions</key>
+			<array>
+				<dict>
+					<key>DeviceIdentifier</key>
+					<string>disk3s1</string>
+					<key>MountPoint</key>
+					<string>/</string>
+				</dict>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>
