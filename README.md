@@ -9,12 +9,10 @@ It is a clean-room program for macOS. The idea — a latency map of the surface,
 
 The formula lives in this repository, in `Formula/`. A second `homebrew-disk-surface-scan` repository is not required. `brew tap` only looks for a `homebrew-*` repository when you omit the URL.
 
-There is no release tarball yet, so Homebrew can build from `main` only:
-
 ```bash
 brew tap klpst/disk-surface-scan https://github.com/klpst/disk-surface-scan
 brew trust --formula klpst/disk-surface-scan/disk-surface-scan
-brew install --HEAD disk-surface-scan
+brew install disk-surface-scan
 ```
 
 Homebrew asks you to trust a formula that does not come from a Homebrew-owned tap before it will build it. `brew trust` is that step. The formula name in the command is the tap-qualified one.
@@ -22,12 +20,25 @@ Homebrew asks you to trust a formula that does not come from a Homebrew-owned ta
 If `brew install` cannot see the formula by the short name, use the same qualified name:
 
 ```bash
-brew install --HEAD klpst/disk-surface-scan/disk-surface-scan
+brew install klpst/disk-surface-scan/disk-surface-scan
 ```
 
-That builds a normal Homebrew binary under Homebrew's prefix (`$(brew --prefix)/bin`). It does not install anything else onto the system. `smartctl` is not required. On a Mac you need the Xcode command-line tools only if Homebrew needs them to build Go; the formula depends on Homebrew's `go` package.
+Upgrade after a later release:
 
-`brew install disk-surface-scan` without `--HEAD` will fail until the first tag is wired up. The steps are at the end of this file.
+```bash
+brew update && brew upgrade disk-surface-scan
+```
+
+An existing `--HEAD` install does not switch to the stable formula in place. Uninstall it first, then install again:
+
+```bash
+brew uninstall disk-surface-scan
+brew install disk-surface-scan
+```
+
+`brew install --HEAD disk-surface-scan` still builds the current `main` branch. Prefer the stable install above. `brew upgrade --fetch-head` is not how you move off a HEAD install.
+
+That builds a normal Homebrew binary under Homebrew's prefix (`$(brew --prefix)/bin`). It does not install anything else onto the system. `smartctl` is not required. On a Mac you need the Xcode command-line tools only if Homebrew needs them to build Go; the formula depends on Homebrew's `go` package.
 
 From a git checkout, without Homebrew:
 
@@ -190,39 +201,9 @@ The tests cover bucket boundaries, butterfly order, range limits, the erase patt
 
 GitHub Actions runs those tests and cross-compiles `darwin/arm64` and `darwin/amd64`. Nothing in CI runs on a Mac or on a USB enclosure, so `diskutil`, `F_NOCACHE`, `F_FULLFSYNC`, `/dev/rdiskN`, and `sudo` are checked by compiling the macOS files and by the code that calls them, not by watching a real drive.
 
-## First tagged release
+## Later releases
 
-When you want `brew install disk-surface-scan` without `--HEAD`:
-
-1. Merge this tree to `main`.
-2. Tag that commit and push the tag. The tag name must be `v0.1.0`:
-
-   ```bash
-   git checkout main
-   git pull
-   git tag -a v0.1.0 -m "disk-surface-scan 0.1.0"
-   git push origin v0.1.0
-   ```
-
-3. Download the source archive GitHub builds from the tag. Do not hash a `git archive` you made locally; the bytes differ and Homebrew will refuse the formula.
-
-   ```bash
-   curl -fsSL -o disk-surface-scan-0.1.0.tar.gz \
-     https://github.com/klpst/disk-surface-scan/archive/refs/tags/v0.1.0.tar.gz
-   shasum -a 256 disk-surface-scan-0.1.0.tar.gz
-   ```
-
-4. Put these two lines in `Formula/disk-surface-scan.rb`, directly above `head`:
-
-   ```ruby
-   url "https://github.com/klpst/disk-surface-scan/archive/refs/tags/v0.1.0.tar.gz"
-   sha256 "the checksum from shasum"
-   ```
-
-5. Commit that formula change to `main` and push it.
-6. On the Mac: `brew update` and `brew install disk-surface-scan`.
-
-`brew install --HEAD` keeps working either way, and it is the install path until step 5 is done.
+v0.1.0 is the stable formula. For a later tag, download the GitHub archive of that tag (not a local `git archive`; the bytes differ), put its `sha256` next to the new `url` in `Formula/disk-surface-scan.rb`, and keep the `head` line.
 
 ## License
 
