@@ -171,7 +171,7 @@ macOS cannot read SMART through most USB enclosures. If `smartctl` (from `brew i
 
 ## Safety
 
-- **Read and butterfly do not write.** They still make a failing disk do real work. Copy anything you care about off the drive before a long scan.
+- **Read and butterfly do not write, and they do not need the volumes unmounted.** A backup disk can stay mounted. They still make a failing disk do real work. Copy anything you care about off the drive before a long scan.
 - **Internal disks and the boot disk are refused.** That includes the physical disk behind the APFS container that holds `/`, not only the synthesized volume. `--allow-system-disk` overrides the refusal. Do not pass it for a drive you boot from unless you understand you are reading or erasing that drive.
 - **Synthesized APFS containers are refused.** `list` names the physical disk (`APFS container on disk4; scan disk4`). `--allow-system-disk` does not override this. Scan the physical disk. Disk images stay allowed.
 - **Erase destroys the selected range.** It is not recoverable from this tool. The disk must have no mounted volumes (`diskutil unmountDisk disk2`). You must type the disk identifier (`disk2`) or pass `--confirm disk2`. A wrong confirmation writes nothing. `--dry-run` prints the range and writes nothing.
