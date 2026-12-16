@@ -183,7 +183,7 @@ Wear, terabytes written, and temperature are SMART attributes. On macOS they are
 
 `random` reads scattered blocks (default 4 KiB, 20000 samples, a new seed each run). The report has IOPS, MB/s, the latency scale for the detected media, percentiles, a scatter of latency against position, and a block map of the samples. Pass `--seed` to repeat a run. `--queue-depth` above 1 issues that many reads at once.
 
-`write-file` writes a temporary file on a mounted volume (`--path /Volumes/DISK`, default 16 GiB) and deletes it, including after Ctrl+C. It does not open the raw disk and does not need sudo. It does add wear. The plot is MB/s against bytes written. A cache drop is reported only when the speed after that point stays at least 25% below the burst median across several hundred MB. The first chunks are warm-up and do not count. Otherwise the report says no cache drop was seen, which can mean the cache is larger than the file or the USB bridge already caps the speed below the NAND. The HTML takes its latency scale from the disk behind the volume, using the same detection as a read, and it does not include a block map. The CSV is `offset,mb_s,latency_ms` for every chunk. It refuses the system volume unless `--allow-system-disk` is set, and it refuses to start when free space is under the size plus a 10% margin.
+`write-file` writes a temporary file on a mounted volume (`--path /Volumes/DISK`, default 16 GiB) and deletes it, including after Ctrl+C. It does not open the raw disk and does not need sudo. It does add wear. The plot is MB/s against bytes written. A cache drop is reported only when the speed after that point stays at least 25% below the burst median across several hundred MB. The first chunks are warm-up and do not count. Otherwise the report says no cache drop was seen, which can mean the cache is larger than the file or the USB bridge already caps the speed below the NAND. The HTML takes its latency scale from the disk behind the volume, using the same detection as a read, and it does not include a block map. The CSV is `offset,mb_s,latency_ms` for every chunk. Periodic flushes use the same fallback as erase: an unsupported flush is one warning, not a failed write. It refuses the system volume unless `--allow-system-disk` is set, and it refuses to start when free space is under the size plus a 10% margin.
 
 The summary prints p50, p90, p99, p99.9, and max for every scan mode.
 
@@ -208,7 +208,7 @@ On macOS, SMART over USB is usually unavailable without a third-party driver. Th
 - **Internal disks and the boot disk are refused.** That includes the physical disk behind the APFS container that holds `/`, not only the synthesized volume. `--allow-system-disk` overrides the refusal. Do not pass it for a drive you boot from unless you understand you are reading or erasing that drive.
 - **Synthesized APFS containers are refused.** `list` names the physical disk (`APFS container on disk4; scan disk4`). `--allow-system-disk` does not override this. Scan the physical disk. Disk images stay allowed.
 - **Erase destroys the selected range.** It is not recoverable from this tool. The disk must have no mounted volumes (`diskutil unmountDisk disk2`). You must type the disk identifier (`disk2`) or pass `--confirm disk2`. A wrong confirmation writes nothing. `--dry-run` prints the range and writes nothing.
-- Erase writes a pattern that includes the LBA, and flushes each block (`F_FULLFSYNC` on macOS) before the timer stops, so the time includes the media. `--verify` reads it back afterwards and reports mismatches.
+- Erase writes a pattern that includes the LBA, then tries to flush it before the timer stops, so the time includes the media. On macOS the order is `F_FULLFSYNC`, then `F_BARRIERFSYNC`, then `fsync`, then `DKIOCSYNCHRONIZE` / `DKIOCSYNCHRONIZECACHE`. Support is checked once. `ENOTTY`, `ENOTSUP`, and `EINVAL` mean the device has no flush command; the raw write still counts, and the report says timings include the USB bridge cache. A failed write is still an error. `--verify` reads the pattern back afterwards and reports mismatches.
 - The tool never creates or truncates the target. Opening for erase is `O_RDWR` without `O_TRUNC`.
 - One Ctrl+C is the way to stop. The partial report is still written.
 - Unplug the cable only after the process has exited. A disappearing device stops the scan after repeated failures and writes what it has.
@@ -225,7 +225,7 @@ GitHub Actions runs those tests and cross-compiles `darwin/arm64` and `darwin/am
 
 ## Later releases
 
-v0.2.1 is the stable formula. For a later tag, download the GitHub archive of that tag (not a local `git archive`; the bytes differ), put its `sha256` next to the new `url` in `Formula/disk-surface-scan.rb`, and keep the `head` line.
+v0.2.2 is the stable formula. For a later tag, download the GitHub archive of that tag (not a local `git archive`; the bytes differ), put its `sha256` next to the new `url` in `Formula/disk-surface-scan.rb`, and keep the `head` line.
 
 ## License
 

@@ -28,6 +28,7 @@ type Options struct {
 	Block       int
 	AllowSystem bool
 	OnProgress  func(done, total int64, mbps float64)
+	OnWarn      func(string)
 }
 
 // Chunk is one sequential write, including a periodic fsync when that write
@@ -48,6 +49,7 @@ type Result struct {
 	DropAt       int64
 	Dropped      bool
 	CacheNote    string
+	FlushNote    string
 	Chunks       []Chunk
 	Points       []scan.Point
 	Elapsed      time.Duration
@@ -115,6 +117,11 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 
 	ok, note := device.DisableCache(f)
 	_ = ok
+	syncer := device.NewSyncer(f)
+	flushNote := syncer.Note()
+	if flushNote != "" && opts.OnWarn != nil {
+		opts.OnWarn(flushNote)
+	}
 	buf := device.Aligned(opts.Block)
 	for i := range buf {
 		buf[i] = 0x5a
@@ -125,7 +132,7 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	sinceSync := 0
 	for written < opts.Size {
 		if err := ctx.Err(); err != nil {
-			return pack(path, written, note, chunks, time.Since(start), true), err
+			return pack(path, written, note, flushNote, chunks, time.Since(start), true), err
 		}
 		n := opts.Block
 		if int64(n) > opts.Size-written {
@@ -133,13 +140,19 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 		}
 		t0 := time.Now()
 		if _, err := f.Write(buf[:n]); err != nil {
-			return pack(path, written, note, chunks, time.Since(start), false), err
+			return pack(path, written, note, flushNote, chunks, time.Since(start), false), err
 		}
 		written += int64(n)
 		sinceSync += n
 		if sinceSync >= 32<<20 || written == opts.Size {
-			if err := f.Sync(); err != nil {
-				return pack(path, written, note, chunks, time.Since(start), false), err
+			if err := syncer.Sync(f); err != nil {
+				return pack(path, written, note, syncer.Note(), chunks, time.Since(start), false), err
+			}
+			if flushNote == "" && syncer.Note() != "" {
+				flushNote = syncer.Note()
+				if opts.OnWarn != nil {
+					opts.OnWarn(flushNote)
+				}
 			}
 			sinceSync = 0
 		}
@@ -154,10 +167,10 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 		}
 	}
 	remove()
-	return pack(path, written, note, chunks, time.Since(start), deleted), nil
+	return pack(path, written, note, flushNote, chunks, time.Since(start), deleted), nil
 }
 
-func pack(path string, written int64, note string, chunks []Chunk, elapsed time.Duration, deleted bool) Result {
+func pack(path string, written int64, note, flushNote string, chunks []Chunk, elapsed time.Duration, deleted bool) Result {
 	burst, sustained, dropAt, dropped := speeds(chunks)
 	return Result{
 		Path:         path,
@@ -167,6 +180,7 @@ func pack(path string, written int64, note string, chunks []Chunk, elapsed time.
 		DropAt:       dropAt,
 		Dropped:      dropped,
 		CacheNote:    note,
+		FlushNote:    flushNote,
 		Chunks:       chunks,
 		Points:       downsampleChunks(chunks, 400),
 		Elapsed:      elapsed,

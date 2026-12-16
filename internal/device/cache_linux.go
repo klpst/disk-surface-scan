@@ -3,7 +3,6 @@
 package device
 
 import (
-	"fmt"
 	"os"
 	"syscall"
 )
@@ -47,11 +46,4 @@ func prepareRange(f *os.File, off int64, n int) {
 		return
 	}
 	adviseDontNeed(int(f.Fd()), off, n)
-}
-
-func flush(f *os.File) error {
-	if err := f.Sync(); err != nil {
-		return fmt.Errorf("fsync: %w", err)
-	}
-	return nil
 }

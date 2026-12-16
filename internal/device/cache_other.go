@@ -28,7 +28,3 @@ func openFile(path string, write bool, fi os.FileInfo) (*os.File, bool, string, 
 }
 
 func prepareRange(*os.File, int64, int) {}
-
-func flush(f *os.File) error {
-	return f.Sync()
-}

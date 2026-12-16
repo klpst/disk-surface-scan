@@ -107,7 +107,7 @@ func Render(w io.Writer, in Input) error {
 		in.Generated = time.Now()
 	}
 	if in.Version == "" {
-		in.Version = "0.2.1"
+		in.Version = "0.2.2"
 	}
 	if in.SmartTitle == "" {
 		in.SmartTitle = "SMART"
