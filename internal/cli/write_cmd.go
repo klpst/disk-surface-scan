@@ -55,6 +55,9 @@ func cmdWriteFile(args []string, stdio Stdio) error {
 		Size:        opts.sizeBytes,
 		Block:       opts.blockBytes,
 		AllowSystem: opts.allowSystem,
+		OnWarn: func(msg string) {
+			fmt.Fprintf(stdio.Err, "warning: %s\n", msg)
+		},
 	})
 	if res.Bytes == 0 && runErr != nil {
 		return runErr
@@ -189,9 +192,7 @@ func writeReportInput(opts scanOpts, res writefile.Result, det media.Result, dis
 		Notes:       notes,
 		SmartTitle:  "SMART",
 		SmartText:   "write-file does not query SMART. Wear and temperature over USB are usually unreadable on macOS anyway.",
-		Warnings: []string{
-			"This wrote a temporary file and deleted it. The data on the volume was not part of the test, but the writes add wear.",
-		},
+		Warnings:    writeWarnings(res.FlushNote),
 		Params: []report.KV{
 			{Key: "Path", Value: opts.path},
 			{Key: "Bytes written", Value: human.FormatIEC(res.Bytes)},
@@ -223,6 +224,16 @@ func writeReportInput(opts scanOpts, res writefile.Result, det media.Result, dis
 		in.PartialReason = runErr.Error()
 	}
 	return in
+}
+
+func writeWarnings(flushNote string) []string {
+	out := []string{
+		"This wrote a temporary file and deleted it. The data on the volume was not part of the test, but the writes add wear.",
+	}
+	if flushNote != "" {
+		out = append(out, flushNote)
+	}
+	return out
 }
 
 func writeSpeedCSV(path string, chunks []writefile.Chunk) error {

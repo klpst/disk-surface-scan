@@ -4,8 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/klpst/disk-surface-scan/internal/device"
 )
 
 func TestWriteFileDeletes(t *testing.T) {
@@ -56,6 +59,31 @@ func TestWriteFileCancelDeletes(t *testing.T) {
 	matches, _ := filepath.Glob(filepath.Join(dir, "disk-surface-scan-write-*"))
 	if len(matches) != 0 {
 		t.Fatalf("leftover %v", matches)
+	}
+}
+
+func TestWriteFileUnsupportedFlushContinues(t *testing.T) {
+	restore := device.SetFlushHook(func(*os.File) error { return syscall.ENOTTY })
+	defer restore()
+	dir := t.TempDir()
+	var warned string
+	res, err := Run(context.Background(), Options{
+		Dir:         dir,
+		Size:        256 * 1024,
+		Block:       64 * 1024,
+		AllowSystem: true,
+		OnWarn: func(msg string) {
+			warned = msg
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Deleted || res.Bytes != 256*1024 {
+		t.Fatalf("%+v", res)
+	}
+	if res.FlushNote == "" || warned != res.FlushNote {
+		t.Fatalf("note %q warned %q", res.FlushNote, warned)
 	}
 }
 

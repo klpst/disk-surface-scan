@@ -24,6 +24,7 @@ type Handle struct {
 	CacheNote string
 	IsDevice  bool
 	write     bool
+	syncer    *Syncer
 }
 
 // Open opens path for reading, or for reading and writing when write is set.
@@ -43,7 +44,7 @@ func Open(path string, write bool) (*Handle, error) {
 		_ = f.Close()
 		return nil, err
 	}
-	return &Handle{
+	h := &Handle{
 		file:      f,
 		Path:      path,
 		Size:      geo.Bytes,
@@ -52,7 +53,22 @@ func Open(path string, write bool) (*Handle, error) {
 		CacheNote: note,
 		IsDevice:  fi.Mode()&os.ModeDevice != 0,
 		write:     write,
-	}, nil
+	}
+	// Probe once. A raw USB disk often rejects F_FULLFSYNC and fsync with
+	// ENOTTY; that is not a reason to fail every block.
+	if write {
+		h.syncer = NewSyncer(f)
+	}
+	return h, nil
+}
+
+// FlushNote is set when this device cannot flush to media. It is empty when
+// a flush command worked, or when the handle was opened read-only.
+func (h *Handle) FlushNote() string {
+	if h == nil || h.syncer == nil {
+		return ""
+	}
+	return h.syncer.Note()
 }
 
 // ReadAt reads len(p) bytes at off. On Linux it asks the kernel to drop any
@@ -85,8 +101,10 @@ func (h *Handle) WriteAt(p []byte, off int64) (int, error) {
 	if n != len(p) {
 		return n, io.ErrShortWrite
 	}
-	if err := flush(f); err != nil {
-		return n, err
+	if h.syncer != nil {
+		if err := h.syncer.Sync(f); err != nil {
+			return n, err
+		}
 	}
 	return n, nil
 }

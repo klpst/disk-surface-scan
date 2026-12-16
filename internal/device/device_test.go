@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"unsafe"
 )
@@ -77,5 +79,107 @@ func TestFileRoundTrip(t *testing.T) {
 func TestOpenMissing(t *testing.T) {
 	if _, err := Open(filepath.Join(t.TempDir(), "nope"), false); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestUnsupportedFlushIsNotAWriteError(t *testing.T) {
+	for _, errno := range []error{syscall.ENOTTY, syscall.ENOTSUP, syscall.EINVAL} {
+		t.Run(errno.Error(), func(t *testing.T) {
+			var calls atomic.Int32
+			restore := SetFlushHook(func(*os.File) error {
+				calls.Add(1)
+				return errno
+			})
+			defer restore()
+
+			dir := t.TempDir()
+			path := filepath.Join(dir, "disk.img")
+			if err := os.WriteFile(path, make([]byte, 8192), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			h, err := Open(path, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.Close()
+			if h.FlushNote() != flushUnsupportedNote {
+				t.Fatalf("note %q", h.FlushNote())
+			}
+			buf := Aligned(4096)
+			for i := range buf {
+				buf[i] = 0xa5
+			}
+			for _, off := range []int64{0, 4096} {
+				n, err := h.WriteAt(buf, off)
+				if err != nil || n != len(buf) {
+					t.Fatalf("write %d: %d %v", off, n, err)
+				}
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("flush probed %d times, want 1", calls.Load())
+			}
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got[:4096], buf) || !bytes.Equal(got[4096:], buf) {
+				t.Fatal("pwrite did not land")
+			}
+		})
+	}
+}
+
+func TestFlushEIORemainsAnError(t *testing.T) {
+	restore := SetFlushHook(func(*os.File) error { return syscall.EIO })
+	defer restore()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "disk.img")
+	if err := os.WriteFile(path, make([]byte, 4096), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h, err := Open(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	buf := Aligned(4096)
+	if _, err := h.WriteAt(buf, 0); err == nil {
+		t.Fatal("EIO from flush was ignored")
+	}
+	if h.FlushNote() != "" {
+		t.Fatalf("real flush error stored as unsupported: %s", h.FlushNote())
+	}
+}
+
+func TestWriteErrorIsNotAFlushProblem(t *testing.T) {
+	var calls atomic.Int32
+	restore := SetFlushHook(func(*os.File) error {
+		calls.Add(1)
+		return syscall.ENOTTY
+	})
+	defer restore()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "disk.img")
+	if err := os.WriteFile(path, make([]byte, 4096), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h, err := Open(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	ro, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	old := h.file
+	h.file = ro
+	if old != nil {
+		_ = old.Close()
+	}
+	buf := Aligned(4096)
+	if _, err := h.WriteAt(buf, 0); err == nil {
+		t.Fatal("failed pwrite was treated as success")
 	}
 }

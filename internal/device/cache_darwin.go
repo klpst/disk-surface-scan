@@ -59,15 +59,6 @@ func openFile(path string, write bool, fi os.FileInfo) (*os.File, bool, string, 
 
 func prepareRange(*os.File, int64, int) {}
 
-func flush(f *os.File) error {
-	if err := fcntl(int(f.Fd()), fFULLFSYNC, 0); err != nil {
-		if err2 := f.Sync(); err2 != nil {
-			return fmt.Errorf("F_FULLFSYNC: %v; fsync: %w", err, err2)
-		}
-	}
-	return nil
-}
-
 func fcntl(fd, cmd, arg int) error {
 	_, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), uintptr(cmd), uintptr(arg))
 	if errno != 0 {

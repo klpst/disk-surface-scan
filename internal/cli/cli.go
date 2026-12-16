@@ -32,7 +32,7 @@ import (
 
 // Version is stamped by the Homebrew formula via -X. The default matches the
 // release this tree is written for.
-var Version = "0.2.1"
+var Version = "0.2.2"
 
 // Stdio is the process standard streams. Tests pass buffers.
 type Stdio struct {
@@ -192,6 +192,10 @@ func cmdScan(mode string, args []string, stdio Stdio) error {
 		return fmt.Errorf("open %s: %w", tgt.OpenPath, err)
 	}
 	defer h.Close()
+	if note := h.FlushNote(); note != "" {
+		fmt.Fprintf(stdio.Err, "warning: %s\n", note)
+		tgt.Warnings = append(tgt.Warnings, note)
+	}
 	newSize, newSector, err := chooseScanGeometry(size, sector, opts.sector, device.Geometry{
 		Bytes:     h.Size,
 		BlockSize: h.BlockSize,
